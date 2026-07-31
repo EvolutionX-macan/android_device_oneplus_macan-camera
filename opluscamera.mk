@@ -28,6 +28,7 @@ PRODUCT_PACKAGES += \
 
 # OnePlus Gallery, AIUnit and Private Safe
 PRODUCT_PACKAGES += \
+    GalleryThemedIcon \
     OplusSafePermissions \
     libQnnHtp_gallery_app_lib \
     libQnnHtpPrepare_gallery_app_lib \
