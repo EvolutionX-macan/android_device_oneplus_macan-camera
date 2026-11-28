@@ -4218,7 +4218,8 @@ blob_fixups: blob_fixups_user_type = {
         .call(blob_fixup_opluscamera_aac_stereo)
         .call(blob_fixup_strip_oem_permissions)
         .apktool_pack()
-        .stripzip(),
+        .stripzip()
+        .call(lambda ctx, file, file_path, *args, **kwargs: run_cmd(['split', '--bytes=20M', '-d', file_path, f'{file_path}.part']), need_tmp_dir=False),
 }  # fmt: skip
 
 namespace_imports = [
