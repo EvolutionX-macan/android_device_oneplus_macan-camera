@@ -1,10 +1,12 @@
 ## All proprietary files from this list, unless pinned and noted otherwise,
-## are from OnePlus 15R (OxygenOS 16.0.10.500 CPH2769_11.A.51)
+## are from OnePlus 15R (CPH2769_17.0.1.200(EX01)).
 
 # Camera
 my_product/app/OplusCamera/OplusCamera.apk:system_ext/priv-app/OplusCamera/OplusCamera.apk;OVERRIDES=Aperture,Camera2,GoogleCameraGo
 my_product/lib64/libAPSClient-cmd-jni.so:system_ext/lib64/libAPSClient-cmd-jni.so;DISABLE_CHECKELF
 my_product/lib64/libAPSClient-jni.so:system_ext/lib64/libAPSClient-jni.so;DISABLE_CHECKELF
+my_product/lib64/libApsAICompositionJni.so:system_ext/lib64/libApsAICompositionJni.so;DISABLE_CHECKELF
+my_product/lib64/libApsAITranslateJni.so:system_ext/lib64/libApsAITranslateJni.so;DISABLE_CHECKELF
 my_product/lib64/libAncFilter_jni.so:system_ext/lib64/libAncFilter_jni.so;DISABLE_CHECKELF
 my_product/lib64/libAncHumBokeh-jni.so:system_ext/lib64/libAncHumBokeh-jni.so;DISABLE_CHECKELF
 my_product/lib64/libAncHumanDoubleExposure-jni.so:system_ext/lib64/libAncHumanDoubleExposure-jni.so;DISABLE_CHECKELF
@@ -19,6 +21,7 @@ my_product/lib64/libCombineLutJni.so:system_ext/lib64/libCombineLutJni.so;DISABL
 my_product/lib64/libFileExtender-jni.so:system_ext/lib64/libFileExtender-jni.so
 my_product/lib64/libOplusBlurPreviewJNI.so:system_ext/lib64/libOplusBlurPreviewJNI.so;DISABLE_CHECKELF
 my_product/lib64/libOplusStringJNI.so:system_ext/lib64/libOplusStringJNI.so;DISABLE_CHECKELF
+my_product/lib64/libPalette-Jni.so:system_ext/lib64/libPalette-Jni.so;DISABLE_CHECKELF
 my_product/lib64/libHdrTransform-platform-jni.so:system_ext/lib64/libHdrTransform-platform-jni.so;DISABLE_CHECKELF
 system_ext/lib64/libOplusStringJNI-extension.oplus.so;DISABLE_CHECKELF
 system_ext/lib64/libsuperNight.oplus.so;DISABLE_CHECKELF
@@ -238,6 +241,5 @@ system/lib64/vendor.oplus.hardware.sendextcamcmd-V2-ndk.so;MODULE_SUFFIX=_system
 odm/lib64/hw/camera.oemlayer.v2.so
 system_ext/lib64/libbsproxy.so
 system_ext/lib64/libcsextimpl.so;DISABLE_CHECKELF
-system/lib64/libbase.so:system_ext/lib64/libbase-stock.so;FIX_SONAME
 system_ext/lib64/liboplus-uah-client.so;MODULE_SUFFIX=_system_ext
 system_ext/lib64/vendor.oplus.hardware.cameraMDM@1.0.so

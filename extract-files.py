@@ -26,11 +26,11 @@ import glob
 import re
 import shutil
 
-APSCLIENT_STOCK_SHA256 = 'b6669463a2dbdc22d20d0bb1a565ef9f1cc058f5f34c627a8d49971f7c509bec'
-APSCLIENT_PATCHED_SHA256 = 'fadd66bfe6344294fa0d3055382b1506e8432d01a562849478be82973e5974f8'
+APSCLIENT_STOCK_SHA256 = '559cd5e9fc533cbce3cc3390cecad74127167daaf3e964e0cec424fcbc3eff9c'
+APSCLIENT_PATCHED_SHA256 = '035e700948d392be9471ea91afcbb0082863f5c53394480086f004265b7f6d5f'
 APSCLIENT_HEIF_DLOPEN_TARGETS = (
-    (0x4C11B, b'libHeifEncoderWrapper.so', b'xibHeifEncoderWrapper.so'),
-    (0x48551, b'libNativeWinBuffExchange.so', b'xibNativeWinBuffExchange.so'),
+    (0x4F418, b'libHeifEncoderWrapper.so', b'xibHeifEncoderWrapper.so'),
+    (0x4BE60, b'libNativeWinBuffExchange.so', b'xibNativeWinBuffExchange.so'),
 )
 
 
@@ -177,7 +177,7 @@ def blob_fixup_opluscamera_blur_seginit_guard(ctx, file, file_path, *args, tmp_d
     for candidate in Path(tmp_dir).glob("smali*/**/b.smali"):
         candidate_data = candidate.read_text(encoding="utf-8", errors="ignore")
         if all(needle in candidate_data for needle in (
-                "/odm/etc/camera/singleblur/personseg.bin",
+                "/etc/camera/singleblur/personseg.bin",
                 "Lcom/oplus/ocs/camera/OplusBlurPreviewHelper;->segInit",
                 "sput-object",
         )):
@@ -185,19 +185,17 @@ def blob_fixup_opluscamera_blur_seginit_guard(ctx, file, file_path, *args, tmp_d
             break
     if process_smali is None:
         process_smali, data = find_smali(
-            "/odm/etc/camera/singleblur/personseg.bin",
+            "/etc/camera/singleblur/personseg.bin",
             "Lcom/oplus/ocs/camera/OplusBlurPreviewHelper;->segInit",
             "sput-object",
         )
     if process_smali is None:
-        return
-    if '/odm/etc/camera/singleblur/personseg.bin' not in data:
-        return
+        raise ValueError('OplusCamera blur segInit process smali not found')
 
     fixed, count = re.subn(
         r"(?s)(    invoke-virtual/range \{v1 \.\. v7\}, Lcom/oplus/ocs/camera/OplusBlurPreviewHelper;->segInit\(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;II\)\[I.*?"
         r"    move-result-object v0.*?"
-        r"    sput-object v0, L[^;]+;->w:\[I)",
+        r"    sput-object v0, L[^;]+;->\w+:\[I)",
         r'\1'
         '\n\n'
         '    if-nez v0, :cond_codex_blur_seginit_ok\n'
@@ -210,8 +208,9 @@ def blob_fixup_opluscamera_blur_seginit_guard(ctx, file, file_path, *args, tmp_d
         data,
         count=1,
     )
-    if count == 1:
-        process_smali.write_text(fixed, encoding='utf-8')
+    if count != 1:
+        raise ValueError(f'OplusCamera blur segInit guard patch point not found in {process_smali}')
+    process_smali.write_text(fixed, encoding='utf-8')
 
     texture_smali = next(Path(tmp_dir).glob('smali*/wb/k.smali'), None)
     if texture_smali is not None:
@@ -222,15 +221,13 @@ def blob_fixup_opluscamera_blur_seginit_guard(ctx, file, file_path, *args, tmp_d
             'Lcom/oplus/ocs/camera/OplusBlurPreviewHelper;->segInit',
             'sput-object',
         )
-    if texture_smali is None:
-        return
-    if 'initSegForSizeChange, segInit, cost: ' not in data:
-        return
+    if texture_smali is None or 'initSegForSizeChange, segInit, cost: ' not in data:
+        raise ValueError('OplusCamera blur initSegForSizeChange smali not found')
 
     fixed, count = re.subn(
         r'(?s)(invoke-virtual/range \{v3 \.\. v9\}, Lcom/oplus/ocs/camera/OplusBlurPreviewHelper;->segInit\(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;II\)\[I.*?'
         r'move-result-object p0.*?'
-        r'sput-object p0, L[^;]+;->w:\[I)',
+        r'sput-object p0, L[^;]+;->\w+:\[I)',
         r'\1'
         '\n\n'
         '    if-nez p0, :cond_codex_blur_size_seginit_ok\n'
@@ -241,8 +238,9 @@ def blob_fixup_opluscamera_blur_seginit_guard(ctx, file, file_path, *args, tmp_d
         data,
         count=1,
     )
-    if count == 1:
-        texture_smali.write_text(fixed, encoding='utf-8')
+    if count != 1:
+        raise ValueError(f'OplusCamera blur size segInit guard patch point not found in {texture_smali}')
+    texture_smali.write_text(fixed, encoding='utf-8')
 
 def blob_fixup_opluscamera_aac_stereo(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
     # OplusRecord feeds the camera encoder as stereo on macanc/macan, but this
@@ -288,7 +286,7 @@ def blob_fixup_opluscamera_aac_stereo(ctx, file, file_path, *args, tmp_dir=None,
         ),
         (
             r"(    :cond_9\n"
-            r"    move-object/from16 v\d+, v21\n\n"
+            r"    move-object/from16 v\d+, v\d+\n\n"
             r"(?:    \.line \d+\n)+)"
             r"(    invoke-static \{v\d+, v1, (?P<aac_ch2>v\d+)\}, Landroid/media/MediaFormat;->createAudioFormat\(Ljava/lang/String;II\)Landroid/media/MediaFormat;\n)",
             r"\1    const/4 \g<aac_ch2>, 0x2\n\n\2",
@@ -309,323 +307,42 @@ def blob_fixup_opluscamera_aac_stereo(ctx, file, file_path, *args, tmp_dir=None,
 
     codec_smali.write_text(fixed, encoding='utf-8')
 
-def blob_fixup_opluscamera_qr_local_detect(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
-    # QR scanning without AIUnit. Stock detection round-trips every preview
-    # frame to com.oplus.aiunit's scan plugin (ScanClient -> FrameDetector);
-    # this ROM does not ship AIUnit, so the QR toggle never recognises
-    # anything (logcat: AIUnit-SDK(camera)-ScanClient onServiceConnectFailed:
-    # 704). The decode/parse/jump steps are already fully in-app
-    # (com.oplus.scanengine), and the app bundles zxing — only per-frame
-    # detection is remote. Rewrite ScanClient's detect entry point to find the
-    # QR locally with the bundled zxing QRCodeReader and return the same
-    # DetectData(rect, format=1/QR_CODE) payload the AIUnit plugin would have
-    # produced; a null list keeps the "no code" path.
+def blob_fixup_opluscamera_qr_mlkit(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # QR scanning without AIUnit. The domestic scanner round-trips every
+    # preview frame to com.oplus.aiunit's scan plugin, which this ROM does
+    # not ship, so it never recognises anything. COS 17 adds an export
+    # scanner built on the ML Kit barcode library bundled in the APK
+    # (offline, no GMS or AIUnit). QrCodeScannerFactory only picks it for
+    # first_api_level >= 37 or with com.oplus.feature.qr.code.mlkit.support,
+    # neither of which applies here, so force that feature on. The factory
+    # still falls back to the domestic scanner if ML Kit fails to construct.
     #
-    # Rect coordinate space: the consumers (QrCodeScannerPresenter and
-    # com.oplus.scanengine ByteArrayUtil.cropNV21) expect the rect in ROTATED
-    # portrait coordinates (x in [0, frameH], y in [0, frameW]); scanengine
-    # maps it back onto the landscape NV21 buffer as x_land = rect.top,
-    # y_land = frameH - rect.right. zxing reports landscape buffer coords, so
-    # convert: left = frameH - B, top = L, right = frameH - T, bottom = R.
-    # zxing's ResultPoints are finder-pattern CENTERS, so inflate the box by
-    # 1/4 per side to reach the code's outer edges. Keep the inflation small:
-    # scanengine's cropNV21By3_2/4_2 strategies already crop generously for
-    # decode, and this same rect drives the on-screen QR marker UI, which
-    # needs a rect that hugs the code.
-    #
-    # Anchored on kotlin .source names and field TYPES (not R8 names) so it
-    # survives re-obfuscation. Idempotent (:lqr_done marker).
+    # Anchored on the .source name and feature string, not R8 names.
     if tmp_dir is None:
         return
 
-    root = Path(tmp_dir)
-
-    scan_smali = scan_data = None
-    for smali in root.glob('smali*/**/*.smali'):
+    for smali in Path(tmp_dir).glob('smali*/**/*.smali'):
         data = smali.read_text(encoding='utf-8', errors='ignore')
-        if '.source "ScanClient.kt"' in data and '"ScanTrack"' in data:
-            scan_smali, scan_data = smali, data
-            break
-    if scan_smali is None:
-        raise ValueError('OplusCamera ScanClient smali not found')
-    if ':lqr_done' in scan_data:
+        if ('.source "QrCodeScannerFactory.java"' not in data
+                or '"com.oplus.feature.qr.code.mlkit.support"' not in data):
+            continue
+        fixed, count = re.subn(
+            r'(    const-string (v\d+), "com\.oplus\.feature\.qr\.code\.mlkit\.support"\n'
+            r'(?:\n|    \.line \d+\n)*'
+            r'    invoke-static \{\2, (v\d+), v\d+\}, '
+            r'Lcom/oplus/camera/configure/CameraConfig;->\w+\(Ljava/lang/String;ZZ\)Z\n'
+            r'(?:\n|    \.line \d+\n)*'
+            r'    move-result (v\d+)\n)',
+            r'\1\n    const/4 \4, 0x1\n',
+            data,
+            count=1,
+        )
+        if count != 1:
+            raise ValueError(f'OplusCamera ML Kit QR feature check not found in {smali}')
+        smali.write_text(fixed, encoding='utf-8')
         return
 
-    header = re.search(
-        r'\.method public final (\w+)\(\[BII(L[^;]+;)(L[^;]+;)\)(L[^;]+;)\n',
-        scan_data,
-    )
-    if header is None:
-        raise ValueError('ScanClient detect method not found')
-    name, fmt_t, par_t, res_t = header.groups()
-
-    def class_smali(desc):
-        path = next(root.glob('smali*/' + desc[1:-1] + '.smali'), None)
-        if path is None:
-            raise ValueError(f'smali for {desc} not found')
-        return path.read_text(encoding='utf-8', errors='ignore')
-
-    res_data = class_smali(res_t)
-    f_list = det_t = det_data = None
-    for fm in re.finditer(
-        r'\.field public (\w+):Ljava/util/ArrayList;\s*'
-        r'\.annotation system Ldalvik/annotation/Signature;\s*'
-        r'value = \{\s*"Ljava/util/ArrayList<",\s*"(L[^;]+;)",',
-        res_data,
-    ):
-        cand_data = class_smali(fm.group(2))
-        if '.source "DetectData.kt"' in cand_data:
-            f_list, det_t, det_data = fm.group(1), fm.group(2), cand_data
-            break
-    if f_list is None:
-        raise ValueError('ScanResult DetectData list field not found')
-
-    det_fields = re.findall(
-        r'^\.field public (?:final )?(\w+):(\S+)$', det_data, re.M
-    )
-
-    def det_field(wanted):
-        for fname, ftype in det_fields:
-            if ftype == wanted:
-                return fname
-        raise ValueError(f'DetectData field of type {wanted} not found')
-
-    f_rect = det_field('Landroid/graphics/Rect;')
-    f_fmt = det_field('I')
-    f_score = det_field('F')
-
-    res_init = (
-        f'invoke-direct {{v0}}, {res_t}-><init>()V'
-        if '.method public constructor <init>()V' in res_data
-        else 'invoke-direct {v0}, Ljava/lang/Object;-><init>()V'
-    )
-    det_init = (
-        f'invoke-direct {{v2}}, {det_t}-><init>()V'
-        if '.method public constructor <init>()V' in det_data
-        else 'invoke-direct {v2}, Ljava/lang/Object;-><init>()V'
-    )
-
-    body = f'''    .locals 10
-
-    new-instance v0, {res_t}
-
-    {res_init}
-
-    :try_start_lqr
-    new-instance v1, Lcom/google/zxing/PlanarYUVLuminanceSource;
-
-    move-object v2, p1
-
-    move v3, p2
-
-    move v4, p3
-
-    const/4 v5, 0x0
-
-    const/4 v6, 0x0
-
-    move v7, p2
-
-    move v8, p3
-
-    const/4 v9, 0x0
-
-    invoke-direct/range {{v1 .. v9}}, Lcom/google/zxing/PlanarYUVLuminanceSource;-><init>([BIIIIIIZ)V
-
-    new-instance v2, Lcom/google/zxing/common/HybridBinarizer;
-
-    invoke-direct {{v2, v1}}, Lcom/google/zxing/common/HybridBinarizer;-><init>(Lcom/google/zxing/LuminanceSource;)V
-
-    new-instance v1, Lcom/google/zxing/BinaryBitmap;
-
-    invoke-direct {{v1, v2}}, Lcom/google/zxing/BinaryBitmap;-><init>(Lcom/google/zxing/Binarizer;)V
-
-    new-instance v2, Lcom/google/zxing/qrcode/QRCodeReader;
-
-    invoke-direct {{v2}}, Lcom/google/zxing/qrcode/QRCodeReader;-><init>()V
-
-    new-instance v3, Ljava/util/HashMap;
-
-    invoke-direct {{v3}}, Ljava/util/HashMap;-><init>()V
-
-    sget-object v4, Lcom/google/zxing/DecodeHintType;->TRY_HARDER:Lcom/google/zxing/DecodeHintType;
-
-    sget-object v5, Ljava/lang/Boolean;->TRUE:Ljava/lang/Boolean;
-
-    invoke-virtual {{v3, v4, v5}}, Ljava/util/HashMap;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
-
-    invoke-virtual {{v2, v1, v3}}, Lcom/google/zxing/qrcode/QRCodeReader;->decode(Lcom/google/zxing/BinaryBitmap;Ljava/util/Map;)Lcom/google/zxing/Result;
-
-    move-result-object v1
-
-    invoke-virtual {{v1}}, Lcom/google/zxing/Result;->getResultPoints()[Lcom/google/zxing/ResultPoint;
-
-    move-result-object v1
-
-    if-eqz v1, :lqr_done
-
-    array-length v2, v1
-
-    if-eqz v2, :lqr_done
-
-    const/4 v3, 0x0
-
-    aget-object v4, v1, v3
-
-    invoke-virtual {{v4}}, Lcom/google/zxing/ResultPoint;->getX()F
-
-    move-result v5
-
-    invoke-virtual {{v4}}, Lcom/google/zxing/ResultPoint;->getY()F
-
-    move-result v6
-
-    move v7, v5
-
-    move v8, v6
-
-    const/4 v3, 0x1
-
-    :lqr_loop
-    if-ge v3, v2, :lqr_measure
-
-    aget-object v4, v1, v3
-
-    invoke-virtual {{v4}}, Lcom/google/zxing/ResultPoint;->getX()F
-
-    move-result v9
-
-    invoke-static {{v5, v9}}, Ljava/lang/Math;->min(FF)F
-
-    move-result v5
-
-    invoke-static {{v7, v9}}, Ljava/lang/Math;->max(FF)F
-
-    move-result v7
-
-    invoke-virtual {{v4}}, Lcom/google/zxing/ResultPoint;->getY()F
-
-    move-result v9
-
-    invoke-static {{v6, v9}}, Ljava/lang/Math;->min(FF)F
-
-    move-result v6
-
-    invoke-static {{v8, v9}}, Ljava/lang/Math;->max(FF)F
-
-    move-result v8
-
-    add-int/lit8 v3, v3, 0x1
-
-    goto :lqr_loop
-
-    :lqr_measure
-    float-to-int v1, v5
-
-    float-to-int v2, v6
-
-    float-to-int v3, v7
-
-    float-to-int v4, v8
-
-    sub-int v5, v3, v1
-
-    div-int/lit8 v5, v5, 0x4
-
-    sub-int v6, v4, v2
-
-    div-int/lit8 v6, v6, 0x4
-
-    sub-int/2addr v1, v5
-
-    const/4 v7, 0x0
-
-    invoke-static {{v1, v7}}, Ljava/lang/Math;->max(II)I
-
-    move-result v1
-
-    add-int/2addr v3, v5
-
-    invoke-static {{v3, p2}}, Ljava/lang/Math;->min(II)I
-
-    move-result v3
-
-    sub-int/2addr v2, v6
-
-    invoke-static {{v2, v7}}, Ljava/lang/Math;->max(II)I
-
-    move-result v2
-
-    add-int/2addr v4, v6
-
-    invoke-static {{v4, p3}}, Ljava/lang/Math;->min(II)I
-
-    move-result v4
-
-    sub-int v5, p3, v4
-
-    sub-int v6, p3, v2
-
-    new-instance v8, Landroid/graphics/Rect;
-
-    invoke-direct {{v8, v5, v1, v6, v3}}, Landroid/graphics/Rect;-><init>(IIII)V
-
-    move-object v1, v8
-
-    const-string v2, "QrLocalDetect"
-
-    new-instance v3, Ljava/lang/StringBuilder;
-
-    invoke-direct {{v3}}, Ljava/lang/StringBuilder;-><init>()V
-
-    const-string v4, "found rect "
-
-    invoke-virtual {{v3, v4}}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    invoke-virtual {{v3, v1}}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
-
-    invoke-virtual {{v3}}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    move-result-object v3
-
-    invoke-static {{v2, v3}}, Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I
-
-    new-instance v2, {det_t}
-
-    {det_init}
-
-    iput-object v1, v2, {det_t}->{f_rect}:Landroid/graphics/Rect;
-
-    const/4 v3, 0x1
-
-    iput v3, v2, {det_t}->{f_fmt}:I
-
-    const/high16 v3, 0x3f800000
-
-    iput v3, v2, {det_t}->{f_score}:F
-
-    new-instance v3, Ljava/util/ArrayList;
-
-    invoke-direct {{v3}}, Ljava/util/ArrayList;-><init>()V
-
-    invoke-virtual {{v3, v2}}, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
-
-    iput-object v3, v0, {res_t}->{f_list}:Ljava/util/ArrayList;
-    :try_end_lqr
-    .catch Ljava/lang/Exception; {{:try_start_lqr .. :try_end_lqr}} :lqr_done
-
-    :lqr_done
-    return-object v0
-'''
-
-    fixed = _replace_smali_method(
-        scan_data,
-        f'public final {name}([BII{fmt_t}{par_t}){res_t}',
-        body,
-    )
-    if fixed == scan_data:
-        raise ValueError('ScanClient detect method replacement failed')
-    scan_smali.write_text(fixed, encoding='utf-8')
+    raise ValueError('OplusCamera QrCodeScannerFactory smali not found')
 
 def blob_fixup_opluscamera_third_party_gallery(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
     # Drop the OEM gallery dependency for thumbnail preview. This mirrors the
@@ -641,15 +358,17 @@ def blob_fixup_opluscamera_third_party_gallery(ctx, file, file_path, *args, tmp_
     data = smali.read_text(encoding='utf-8', errors='ignore')
 
     # Register allocation changes between OplusCamera releases. Match the
-    # gate by its call/signature and result flow instead of fixed registers.
+    # gate by its call/signature and result flow instead of fixed registers,
+    # and accept any obfuscated method name (u0 in COS 16, A0 in COS 17).
     availability_pattern = (
         r"(invoke-static \{v\d+, v\d+\}, "
-        r"Lcom/oplus/camera/util/Util;->u0\(Landroid/app/Activity;Ljava/lang/String;\)Z\n"
+        r"Lcom/oplus/camera/util/Util;->\w+\(Landroid/app/Activity;Ljava/lang/String;\)Z\n"
         r"(?:\n|    \.line \d+\n)*"
         r"    move-result (?P<gallery_result>v\d+)\n"
         r"(?:\n|    \.line \d+\n)*"
-        r"    const/4 v\d+, 0x0\n"
-        r"(?:\n|    \.line \d+\n)*)"
+        # COS 17.0.1 hoists the zero constant above the call
+        r"(?:    const/4 v\d+, 0x0\n"
+        r"(?:\n|    \.line \d+\n)*)?)"
         r"    if-nez (?P=gallery_result), :cond_0\n"
     )
     data, availability_count = re.subn(
@@ -691,9 +410,20 @@ def blob_fixup_opluscamera_third_party_gallery(ctx, file, file_path, *args, tmp_
         '\n'
         '    return-void\n'
     )
-    fixed = _replace_smali_method(data, 'public final q(Landroid/content/Intent;ZLandroid/net/Uri;)V', q_body)
+    # The thumbnail launcher is renamed between releases (q, then p): find it
+    # by signature and its thumbnail_click event instead of by name.
+    launcher = re.search(
+        r'\.method public final (\w+)\(Landroid/content/Intent;ZLandroid/net/Uri;\)V\n'
+        r'((?:(?!\.end method).)*?"thumbnail_click")',
+        data,
+        re.S,
+    )
+    if launcher is None:
+        raise ValueError('OplusCamera GalleryHelper thumbnail launcher not found')
+    fixed = _replace_smali_method(
+        data, f'public final {launcher.group(1)}(Landroid/content/Intent;ZLandroid/net/Uri;)V', q_body)
     if fixed == data:
-        raise ValueError('OplusCamera GalleryHelper.q method not found')
+        raise ValueError('OplusCamera GalleryHelper thumbnail launcher replacement failed')
 
     smali.write_text(fixed, encoding='utf-8')
 
@@ -4097,6 +3827,7 @@ def blob_fixup_camera_unit_facebeauty_probe_path(ctx, file, file_path, *args, tm
     if tmp_dir is None:
         return
 
+    # COS 16 hardcodes the full path in OplusFaceBeautyPreview.
     old = '/product/lib64/libApsFaceBeautyPreviewProductJni.so'
     new = '/system_ext/lib64/libApsFaceBeautyPreviewProductJni.so'
     for smali in Path(tmp_dir).glob('smali*/**/*.smali'):
@@ -4106,36 +3837,21 @@ def blob_fixup_camera_unit_facebeauty_probe_path(ctx, file, file_path, *args, tm
         smali.write_text(data.replace(old, new), encoding='utf-8')
         return
 
-def blob_fixup_nativewinbuff_android17(ctx, file, file_path, *args, **kwargs):
-    # OOS 16.0.8 calls IGraphicBufferConsumer::releaseBuffer(slot, frame,
-    # EGLDisplay, EGLSyncKHR, fence). Android 17's BQ_GL_FENCE_CLEANUP
-    # removes the EGL arguments: fence must be in x3, not x5. Both virtual
-    # calls currently pass x3 = NULL, crashing libgui in releaseBuffer.
-    # Retain the real Fence object and change only its argument register.
-    stock_sha256 = '2d725afda39dd9d53bd890e3b22937e05923744cf061b6edd71197bd1e7479f0'
-    patched_sha256 = '4420fc766926b54efb79d3cda8db0436ccc873c6af6823052e654fb390bd58fe'
-    path = Path(file_path)
-    blob = path.read_bytes()
-    actual_sha256 = sha256(blob).hexdigest()
-    if actual_sha256 == patched_sha256:
-        return
-    if actual_sha256 != stock_sha256:
-        raise ValueError(f'NativeWinBuffExchange stock SHA-256 mismatch: {actual_sha256}')
+    # COS 17 builds it from ApsUtils.getCameraAppLibDirectory(), which falls
+    # back to /product/lib64 when the oplus camera APEX is absent.
+    apsutils = next(Path(tmp_dir).glob(
+        'smali*/com/oplus/ocs/camera/consumer/apsAdapter/adapter/ApsUtils.smali'), None)
+    if apsutils is not None:
+        data = apsutils.read_text(encoding='utf-8')
+        start = data.find('.method public static getCameraAppLibDirectory()Ljava/lang/String;')
+        end = data.find('.end method', start)
+        old = '    const-string v0, "/product/lib64"\n'
+        if start != -1 and data[start:end].count(old) == 1:
+            method = data[start:end].replace(old, '    const-string v0, "/system_ext/lib64"\n')
+            apsutils.write_text(data[:start] + method + data[end:], encoding='utf-8')
+            return
 
-    patched = bytearray(blob)
-    for offset in (0x46D8, 0x4858):
-        # mov x3, xzr -> mov x3, sp; sp holds the existing sp<Fence>.
-        expected = bytes.fromhex('e3 03 1f aa')
-        replacement = bytes.fromhex('e3 03 00 91')
-        if blob[offset:offset + 4] != expected:
-            raise ValueError(f'NativeWinBuffExchange instruction mismatch at {offset:#x}')
-        patched[offset:offset + 4] = replacement
-
-    result = bytes(patched)
-    if sha256(result).hexdigest() != patched_sha256:
-        raise ValueError('NativeWinBuffExchange patched SHA-256 mismatch')
-    path.write_bytes(result)
-
+    raise ValueError('com.oplus.camera.unit.sdk.jar ProductJni probe path not found')
 
 def blob_fixup_apsclient_force_java_heif(ctx, file, file_path, *args, **kwargs):
     # OPlus supports two HEIF handoffs: optional native helpers when dlopen can
@@ -4188,21 +3904,13 @@ lib_fixups: lib_fixups_user_type = {
 }
 
 blob_fixups: blob_fixups_user_type = {
-    'system_ext/lib64/libNativeWinBuffExchange.so': blob_fixup()
-        .call(blob_fixup_nativewinbuff_android17),
-    # Match the charger interface version the device trees use for the
-    # other camera.oemlayer libraries, or Soong sees both V8 and V9.
-    'odm/lib64/hw/camera.oemlayer.v2.so': blob_fixup()
-        .replace_needed('vendor.oplus.hardware.charger-V8-ndk.so', 'vendor.oplus.hardware.charger-V9-ndk.so'),
     'system_ext/lib64/libAPSClient-cmd-jni.so': blob_fixup()
         .call(blob_fixup_apsclient_force_java_heif),
     # Match the camera provider and device interface versions that
     # libcameraservice uses, or Soong sees both V3 and V4.
     'system_ext/lib64/libcsextimpl.so': blob_fixup()
         .replace_needed('android.hardware.camera.provider-V3-ndk.so', 'android.hardware.camera.provider-V4-ndk.so')
-        .replace_needed('android.hardware.camera.device-V3-ndk.so', 'android.hardware.camera.device-V4-ndk.so')
-        # Android 17 libbase bundles fmt v12; this blob imports fmt v11 symbols.
-        .replace_needed('libbase.so', 'libbase-stock.so'),
+        .replace_needed('android.hardware.camera.device-V3-ndk.so', 'android.hardware.camera.device-V4-ndk.so'),
     'system_ext/framework/com.oplus.camera.unit.sdk.jar': blob_fixup()
         .apktool_unpack('patches-sdk')
         .patch_dir('patches-sdk')
@@ -4214,7 +3922,7 @@ blob_fixups: blob_fixups_user_type = {
         .call(blob_fixup_opluscamera_font)
         .call(blob_fixup_opluscamera_blur_seginit_guard)
         .call(blob_fixup_opluscamera_third_party_gallery)
-        .call(blob_fixup_opluscamera_qr_local_detect)
+        .call(blob_fixup_opluscamera_qr_mlkit)
         .call(blob_fixup_opluscamera_aac_stereo)
         .call(blob_fixup_strip_oem_permissions)
         .apktool_pack()

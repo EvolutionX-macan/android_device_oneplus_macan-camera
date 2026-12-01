@@ -1,19 +1,18 @@
-From 146e52ea1e5841d5d68f420669b67ba9dfd50ea0 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: spkal01 <kalligeross@gmail.com>
 Date: Mon, 1 Jun 2026 14:53:25 +0800
 Subject: [PATCH] fixes
 
 ---
  .../oplus/protobuf/ExtensionRegistryLite.smali   |  2 +-
- .../hdrtransform/HdrTransformPlatform.smali      |  4 ++--
+ .../com/oplus/drs/statistics/util/LogUtil.smali  |  2 +-
  smali/com/oplus/ocs/camera/UxThreadPool.smali    |  4 ++--
  .../common/parameter/apsadapter/ApsHelper.smali  |  2 +-
  .../common/util/OsenseKeyThreadHelper.smali      |  2 +-
  .../ocs/camera/consumer/ApsDataConvert.smali     |  2 +-
  .../ocs/camera/consumer/apsAdapter/ALog.smali    |  6 +++---
  .../ocs/camera/producer/mode/BaseMode.smali      | 16 ----------------
- smali/com/oplus/statistics/util/LogUtil.smali    |  2 +-
- 9 files changed, 12 insertions(+), 28 deletions(-)
+ 8 files changed, 10 insertions(+), 26 deletions(-)
 
 diff --git a/smali/com/google/oplus/protobuf/ExtensionRegistryLite.smali b/smali/com/google/oplus/protobuf/ExtensionRegistryLite.smali
 index 4baa859..17c1396 100644
@@ -28,19 +27,16 @@ index 4baa859..17c1396 100644
  
  .field private static volatile emptyRegistry:Lcom/google/oplus/protobuf/ExtensionRegistryLite;
  
-diff --git a/smali/com/oplus/camera/hdrtransform/HdrTransformPlatform.smali b/smali/com/oplus/camera/hdrtransform/HdrTransformPlatform.smali
-index 99deba9..01e5ef3 100644
---- a/smali/com/oplus/camera/hdrtransform/HdrTransformPlatform.smali
-+++ b/smali/com/oplus/camera/hdrtransform/HdrTransformPlatform.smali
-@@ -8,9 +8,9 @@
+diff --git a/smali/com/oplus/drs/statistics/util/LogUtil.smali b/smali/com/oplus/drs/statistics/util/LogUtil.smali
+index 8aaaa6a..b68e056 100644
+--- a/smali/com/oplus/drs/statistics/util/LogUtil.smali
++++ b/smali/com/oplus/drs/statistics/util/LogUtil.smali
+@@ -6,7 +6,7 @@
+ # static fields
+ .field public static final TAG_PREFIX:Ljava/lang/String; = "OplusTrack-"
  
- .field private static final TAG:Ljava/lang/String; = "HdrTransformPlatform"
- 
--.field private static sAlgoExists:Z = false
-+.field private static sAlgoExists:Z
- 
--.field private static sLibraryLoaded:Z = false
-+.field private static sLibraryLoaded:Z
+-.field private static isDebug:Z = false
++.field private static isDebug:Z
  
  
  # direct methods
@@ -93,10 +89,10 @@ index d4ab463..81d3332 100644
  .field private static sOsenseResClient:Lcom/oplus/osense/OsenseResClient;
  
 diff --git a/smali/com/oplus/ocs/camera/consumer/ApsDataConvert.smali b/smali/com/oplus/ocs/camera/consumer/ApsDataConvert.smali
-index 31b9dbb..9b4dc39 100644
+index 9b9f82d..9f15dd6 100644
 --- a/smali/com/oplus/ocs/camera/consumer/ApsDataConvert.smali
 +++ b/smali/com/oplus/ocs/camera/consumer/ApsDataConvert.smali
-@@ -84,7 +84,7 @@
+@@ -88,7 +88,7 @@
  
  .field private static final TAG:Ljava/lang/String; = "ApsDataConvert"
  
@@ -125,10 +121,10 @@ index 8045fc6..aa3c7f2 100644
  
  # direct methods
 diff --git a/smali/com/oplus/ocs/camera/producer/mode/BaseMode.smali b/smali/com/oplus/ocs/camera/producer/mode/BaseMode.smali
-index efc5891..5bdf1cd 100644
+index 7a9b661..2959737 100644
 --- a/smali/com/oplus/ocs/camera/producer/mode/BaseMode.smali
 +++ b/smali/com/oplus/ocs/camera/producer/mode/BaseMode.smali
-@@ -15589,24 +15589,8 @@
+@@ -16360,24 +16360,8 @@
  .method public isSensorModeNeedWait(II)Z
      .locals 0
  
@@ -153,19 +149,6 @@ index efc5891..5bdf1cd 100644
      return p0
  .end method
  
-diff --git a/smali/com/oplus/statistics/util/LogUtil.smali b/smali/com/oplus/statistics/util/LogUtil.smali
-index ed3d2f2..4f675aa 100644
---- a/smali/com/oplus/statistics/util/LogUtil.smali
-+++ b/smali/com/oplus/statistics/util/LogUtil.smali
-@@ -6,7 +6,7 @@
- # static fields
- .field public static final TAG_PREFIX:Ljava/lang/String; = "OplusTrack-"
- 
--.field private static isDebug:Z = false
-+.field private static isDebug:Z
- 
- 
- # direct methods
 -- 
-2.54.0
+2.43.0
 

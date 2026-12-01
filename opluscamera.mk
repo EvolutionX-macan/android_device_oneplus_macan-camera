@@ -37,12 +37,12 @@ PRODUCT_PRODUCT_PROPERTIES += \
     persist.sys.feature.uhdr.support=true \
     persist.sys.oplus.anim_level=1 \
     persist.sys.camera.private.log.enable=debug,pre,mp \
-    ro.build.version.module.sub_api=2 \
-    ro.build.version.oplus.api=38 \
-    ro.build.version.oplus.sub_api=47 \
-    ro.build.version.oplusrom=V16.1.0 \
-    ro.build.version.oplusrom.display=16.0.8 \
-    ro.build.version.oplusrom.confidential=V16.1.0 \
+    ro.build.version.module.sub_api=1 \
+    ro.build.version.oplus.api=40 \
+    ro.build.version.oplus.sub_api=25 \
+    ro.build.version.oplusrom=V17.0.0 \
+    ro.build.version.oplusrom.display=17.0.1 \
+    ro.build.version.oplusrom.confidential=V17.0.0 \
     ro.com.google.lens.oem_camera_package=com.oplus.camera \
     ro.com.google.lens.oem_image_package=com.oneplus.gallery,com.oplus.screenshot \
     ro.camerax.extensions.enabled=true \
@@ -86,8 +86,8 @@ PRODUCT_VENDOR_PROPERTIES += \
     vendor.oplus.camera.debug.keep_raw_data=0
 
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
-    ro.build.version.oplus.api=38 \
-    ro.build.version.oplus.sub_api=47 \
+    ro.build.version.oplus.api=40 \
+    ro.build.version.oplus.sub_api=25 \
     ro.vendor.oplus.vendorxml.enable=1
 
 # Camera
