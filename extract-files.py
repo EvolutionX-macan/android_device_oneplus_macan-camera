@@ -502,6 +502,350 @@ def blob_fixup_opluscamera_third_party_gallery(ctx, file, file_path, *args, tmp_
 
     smali.write_text(fixed, encoding='utf-8')
 
+def blob_fixup_opluscamera_final_photo_preview(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # Open the gallery only once the final JPEG exists: third-party galleries
+    # cache the quick JPEG and stay blurry. A tap on a photo under 30 s old
+    # waits until MediaScannerConnection scans it (only the final JPEG is
+    # scanned), for 10 s at most, and is dropped if the camera loses focus.
+    #
+    # Must run after blob_fixup_opluscamera_third_party_gallery. Methods and
+    # fields are found through stock log strings, not R8 names.
+    if tmp_dir is None:
+        return
+
+    root = Path(tmp_dir)
+    gallery = next(root.glob("smali*/com/oplus/camera/helper/GalleryHelper.smali"), None)
+    if gallery is None:
+        raise ValueError("OplusCamera GalleryHelper smali not found")
+    folder = gallery.parent
+    HELPER = "Lcom/oplus/camera/helper/GalleryHelper;"
+    WAITER = "Lcom/oplus/camera/helper/FinalPhotoPreview;"
+    SCAN = "Lcom/oplus/camera/helper/FinalPhotoPreview$Scan;"
+    LISTENER = "Landroid/media/MediaScannerConnection$OnScanCompletedListener;"
+    SCAN_SIG = f"(Landroid/content/Context;[Ljava/lang/String;[Ljava/lang/String;{LISTENER})V"
+    REAL_SCAN = f"Landroid/media/MediaScannerConnection;->scanFile{SCAN_SIG}"
+    ACTIVITY = "Landroid/app/Activity;"
+
+    data = gallery.read_text(encoding='utf-8', errors='ignore')
+
+    # Gallery launcher: (CameraManager$g, thumbnail, Z)Z, identified by its
+    # "is original media saved" log. Its parameter types give us the thumbnail class.
+    launcher = re.search(
+        r'(?m)^\.method public final (\w+)\((L[^;]+;)(L[^;]+;)Z\)Z\n'
+        r'((?:(?!^\.end method).)*?"is original media saved : ")',
+        data, re.S | re.M)
+    if launcher is None:
+        raise ValueError("OplusCamera GalleryHelper gallery launcher not found")
+    METHOD, CALLBACK, THUMB = launcher[1], launcher[2], launcher[3]
+    SIGNATURE = f"({CALLBACK}{THUMB}Z)Z"
+
+    # Thumbnail fields, anchored on stock code rather than R8 letters:
+    #  uri   - the Uri field (only one in the class)
+    #  mime  - compared with "video/mp4" inside the launcher
+    #  saved - the boolean logged after "is original media saved : "
+    #  date  - the long printed after "{mDate: " in toString
+    thumb_file = next(root.glob(f"smali*/{THUMB[1:-1]}.smali"), None)
+    if thumb_file is None:
+        raise ValueError("OplusCamera thumbnail smali not found")
+    thumb = thumb_file.read_text(encoding='utf-8', errors='ignore')
+    URI = re.findall(r'(?m)^\.field public (\w+):Landroid/net/Uri;$', thumb)
+    if len(URI) != 1:
+        raise ValueError(f"OplusCamera thumbnail Uri field ambiguous: {URI}")
+    URI = URI[0]
+    MIME = re.search(r'iget-object v\d+, v\d+, ' + re.escape(THUMB) + r'->(\w+):Ljava/lang/String;\n'
+                     r'(?:\s*\.line \d+\n|\s*\n)*\s*const-string v\d+, "video/mp4"',
+                     data[launcher.start():data.index('.end method', launcher.start())])
+    if MIME is None:
+        raise ValueError("OplusCamera thumbnail mime field not found")
+    MIME = MIME[1]
+    SAVED = re.search(r'iget-boolean v\d+, v0, ' + re.escape(THUMB) + r'->(\w+):Z\n'
+                      r'(?:\s*\.line \d+)*\s*new-instance v\d+, Ljava/lang/StringBuilder;\n'
+                      r'(?:\s*\.line \d+)*\s*invoke-direct \{v\d+, v1\}', data)
+    if SAVED is None:
+        raise ValueError("OplusCamera thumbnail saved flag not found")
+    SAVED = SAVED[1]
+    DATE = re.search(r'const-string v\d+, "\{mDate: "\n(?:(?!\.end method).)*?iget-wide v\d+, p0, '
+                     + re.escape(THUMB) + r'->(\w+):J', thumb, re.S)
+    if DATE is None:
+        raise ValueError("OplusCamera thumbnail date field not found")
+    DATE = DATE[1]
+
+    # 1. Gate the launcher.
+    body_offset = data.index('    move-object/from16', launcher.end(3))
+    entry = f'''
+    move-object/from16 v0, p0
+    move-object/from16 v1, p1
+    move-object/from16 v2, p2
+    move/from16 v3, p3
+    iget-object v4, v0, {HELPER}->a:{ACTIVITY}
+    invoke-static {{v4, v0, v1, v2, v3}}, {WAITER}->defer({ACTIVITY}{HELPER}{CALLBACK}{THUMB}Z)Z
+    move-result v0
+    if-eqz v0, :final_photo_ready
+    const/4 v0, 0x1
+    return v0
+    :final_photo_ready
+'''
+    locals_ = re.search(r'\.locals (\d+)', data[launcher.start():body_offset])
+    if locals_ is None or int(locals_[1]) < 5:
+        raise ValueError('OplusCamera gallery launcher has too few locals for the gate')
+    data = data[:body_offset] + entry + data[body_offset:]
+    fields_offset = data.index('# direct methods')
+    data = data[:fields_offset] + f'.field pendingFinalPhoto:{WAITER}\n\n' + data[fields_offset:]
+    gallery.write_text(data, encoding='utf-8')
+
+    # 2. Route every scanFile call through the wrapper.
+    scan_sites = 0
+    for smali in root.glob("smali*/**/*.smali"):
+        text = smali.read_text(encoding='utf-8', errors='ignore')
+        if REAL_SCAN not in text:
+            continue
+        scan_sites += text.count(REAL_SCAN)
+        smali.write_text(text.replace(REAL_SCAN, f"{WAITER}->scanFile{SCAN_SIG}"), encoding='utf-8')
+    if scan_sites == 0:
+        raise ValueError("OplusCamera MediaScannerConnection.scanFile call sites not found")
+
+    TAG = '"FinalPhotoPreview"'
+    waiter = f'''.class public final {WAITER}
+.super Ljava/lang/Object;
+.implements Ljava/lang/Runnable;
+
+.field private static final scanned:Ljava/util/Set;
+.field private static opening:Z
+
+.field private activity:{ACTIVITY}
+.field private gallery:{HELPER}
+.field private callback:{CALLBACK}
+.field private thumbnail:{THUMB}
+.field private allowed:Z
+.field private attempts:I
+
+.method static constructor <clinit>()V
+    .locals 1
+    invoke-static {{}}, Ljava/util/concurrent/ConcurrentHashMap;->newKeySet()Ljava/util/concurrent/ConcurrentHashMap$KeySetView;
+    move-result-object v0
+    sput-object v0, {WAITER}->scanned:Ljava/util/Set;
+    return-void
+.end method
+
+.method private constructor <init>()V
+    .locals 0
+    invoke-direct {{p0}}, Ljava/lang/Object;-><init>()V
+    return-void
+.end method
+
+.method public static scanFile{SCAN_SIG}
+    .locals 1
+    new-instance v0, {SCAN}
+    invoke-direct {{v0, p3}}, {SCAN}-><init>({LISTENER})V
+    invoke-static {{p0, p1, p2, v0}}, {REAL_SCAN}
+    return-void
+.end method
+
+.method static markScanned(Ljava/lang/String;Landroid/net/Uri;)V
+    .locals 3
+    sget-object v0, {WAITER}->scanned:Ljava/util/Set;
+    invoke-interface {{v0}}, Ljava/util/Set;->size()I
+    move-result v1
+    const/16 v2, 0x80
+    if-lt v1, v2, :room
+    invoke-interface {{v0}}, Ljava/util/Set;->clear()V
+    :room
+    if-eqz p0, :no_path
+    invoke-interface {{v0, p0}}, Ljava/util/Set;->add(Ljava/lang/Object;)Z
+    :no_path
+    if-eqz p1, :no_uri
+    invoke-virtual {{p1}}, Landroid/net/Uri;->getLastPathSegment()Ljava/lang/String;
+    move-result-object v1
+    if-eqz v1, :no_uri
+    invoke-interface {{v0, v1}}, Ljava/util/Set;->add(Ljava/lang/Object;)Z
+    :no_uri
+    new-instance v0, Ljava/lang/StringBuilder;
+    const-string v1, "Media scanned: "
+    invoke-direct {{v0, v1}}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    invoke-virtual {{v0, p1}}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    invoke-virtual {{v0}}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v0
+    const-string v1, {TAG}
+    invoke-static {{v1, v0}}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+    return-void
+.end method
+
+.method private static isFinal({THUMB})Z
+    .locals 2
+    iget-boolean v0, p0, {THUMB}->{SAVED}:Z
+    if-nez v0, :yes
+    iget-object v0, p0, {THUMB}->{URI}:Landroid/net/Uri;
+    if-eqz v0, :yes
+    invoke-virtual {{v0}}, Landroid/net/Uri;->getLastPathSegment()Ljava/lang/String;
+    move-result-object v0
+    if-eqz v0, :yes
+    sget-object v1, {WAITER}->scanned:Ljava/util/Set;
+    invoke-interface {{v1, v0}}, Ljava/util/Set;->contains(Ljava/lang/Object;)Z
+    move-result v0
+    return v0
+    :yes
+    const/4 v0, 0x1
+    return v0
+.end method
+
+.method static defer({ACTIVITY}{HELPER}{CALLBACK}{THUMB}Z)Z
+    .locals 6
+    sget-boolean v0, {WAITER}->opening:Z
+    if-nez v0, :ready
+    if-eqz p3, :ready
+    iget-object v0, p3, {THUMB}->{MIME}:Ljava/lang/String;
+    if-eqz v0, :ready
+    const-string v1, "image/"
+    invoke-virtual {{v0, v1}}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+    move-result v0
+    if-eqz v0, :ready
+    invoke-static {{p3}}, {WAITER}->isFinal({THUMB})Z
+    move-result v0
+    if-nez v0, :ready
+    # Only photos taken in the last 30 seconds can still be processing.
+    invoke-static {{}}, Ljava/lang/System;->currentTimeMillis()J
+    move-result-wide v0
+    iget-wide v2, p3, {THUMB}->{DATE}:J
+    sub-long/2addr v0, v2
+    const-wide/16 v2, 0x7530
+    cmp-long v2, v0, v2
+    if-gtz v2, :ready
+    const-wide/16 v2, -0x7530
+    cmp-long v2, v0, v2
+    if-ltz v2, :ready
+    iget-object v2, p1, {HELPER}->pendingFinalPhoto:{WAITER}
+    if-eqz v2, :queue
+    iget-object v3, v2, {WAITER}->thumbnail:{THUMB}
+    if-ne v3, p3, :queue
+    iput-object p2, v2, {WAITER}->callback:{CALLBACK}
+    iput-boolean p4, v2, {WAITER}->allowed:Z
+    goto :deferred
+    :queue
+    new-instance v2, {WAITER}
+    invoke-direct {{v2}}, {WAITER}-><init>()V
+    iput-object p0, v2, {WAITER}->activity:{ACTIVITY}
+    iput-object p1, v2, {WAITER}->gallery:{HELPER}
+    iput-object p2, v2, {WAITER}->callback:{CALLBACK}
+    iput-object p3, v2, {WAITER}->thumbnail:{THUMB}
+    iput-boolean p4, v2, {WAITER}->allowed:Z
+    iput-object v2, p1, {HELPER}->pendingFinalPhoto:{WAITER}
+    new-instance v3, Ljava/lang/StringBuilder;
+    const-string v4, "Waiting for final photo: "
+    invoke-direct {{v3, v4}}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    iget-object v4, p3, {THUMB}->{URI}:Landroid/net/Uri;
+    invoke-virtual {{v3, v4}}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    const-string v4, ", age ms: "
+    invoke-virtual {{v3, v4}}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {{v3, v0, v1}}, Ljava/lang/StringBuilder;->append(J)Ljava/lang/StringBuilder;
+    invoke-virtual {{v3}}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    move-result-object v3
+    const-string v4, {TAG}
+    invoke-static {{v4, v3}}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+    invoke-direct {{v2}}, {WAITER}->schedule()V
+    :deferred
+    const/4 v0, 0x1
+    return v0
+    :ready
+    const/4 v0, 0x0
+    return v0
+.end method
+
+.method private schedule()V
+    .locals 3
+    new-instance v0, Landroid/os/Handler;
+    invoke-static {{}}, Landroid/os/Looper;->getMainLooper()Landroid/os/Looper;
+    move-result-object v1
+    invoke-direct {{v0, v1}}, Landroid/os/Handler;-><init>(Landroid/os/Looper;)V
+    const-wide/16 v1, 0x64
+    invoke-virtual {{v0, p0, v1, v2}}, Landroid/os/Handler;->postDelayed(Ljava/lang/Runnable;J)Z
+    return-void
+.end method
+
+.method public run()V
+    .locals 5
+    iget-object v0, p0, {WAITER}->gallery:{HELPER}
+    iget-object v1, v0, {HELPER}->pendingFinalPhoto:{WAITER}
+    if-ne v1, p0, :done
+    iget-object v1, p0, {WAITER}->activity:{ACTIVITY}
+    invoke-virtual {{v1}}, Landroid/app/Activity;->isFinishing()Z
+    move-result v2
+    if-nez v2, :cancel
+    invoke-virtual {{v1}}, Landroid/app/Activity;->hasWindowFocus()Z
+    move-result v2
+    if-eqz v2, :cancel
+    iget-object v1, p0, {WAITER}->thumbnail:{THUMB}
+    invoke-static {{v1}}, {WAITER}->isFinal({THUMB})Z
+    move-result v2
+    const-string v3, "Final photo ready; opening gallery"
+    if-nez v2, :open
+    iget v2, p0, {WAITER}->attempts:I
+    add-int/lit8 v2, v2, 0x1
+    iput v2, p0, {WAITER}->attempts:I
+    const-string v3, "Final photo wait timed out; opening gallery"
+    const/16 v4, 0x64
+    if-lt v2, v4, :again
+    goto :open
+    :again
+    invoke-direct {{p0}}, {WAITER}->schedule()V
+    return-void
+    :open
+    const/4 v2, 0x0
+    iput-object v2, v0, {HELPER}->pendingFinalPhoto:{WAITER}
+    const-string v2, {TAG}
+    invoke-static {{v2, v3}}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+    const/4 v2, 0x1
+    sput-boolean v2, {WAITER}->opening:Z
+    :try_start
+    iget-object v2, p0, {WAITER}->callback:{CALLBACK}
+    iget-boolean v3, p0, {WAITER}->allowed:Z
+    invoke-virtual {{v0, v2, v1, v3}}, {HELPER}->{METHOD}{SIGNATURE}
+    :try_end
+    .catchall {{:try_start .. :try_end}} :restore
+    const/4 v2, 0x0
+    sput-boolean v2, {WAITER}->opening:Z
+    return-void
+    :restore
+    move-exception v2
+    const/4 v3, 0x0
+    sput-boolean v3, {WAITER}->opening:Z
+    throw v2
+    :cancel
+    const-string v1, {TAG}
+    const-string v2, "Camera left before final photo; not opening gallery"
+    invoke-static {{v1, v2}}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
+    const/4 v1, 0x0
+    iput-object v1, v0, {HELPER}->pendingFinalPhoto:{WAITER}
+    :done
+    return-void
+.end method
+'''
+
+    scan = f'''.class final {SCAN}
+.super Ljava/lang/Object;
+.implements {LISTENER}
+
+.field private final inner:{LISTENER}
+
+.method constructor <init>({LISTENER})V
+    .locals 0
+    invoke-direct {{p0}}, Ljava/lang/Object;-><init>()V
+    iput-object p1, p0, {SCAN}->inner:{LISTENER}
+    return-void
+.end method
+
+.method public onScanCompleted(Ljava/lang/String;Landroid/net/Uri;)V
+    .locals 1
+    invoke-static {{p1, p2}}, {WAITER}->markScanned(Ljava/lang/String;Landroid/net/Uri;)V
+    iget-object v0, p0, {SCAN}->inner:{LISTENER}
+    if-eqz v0, :done
+    invoke-interface {{v0, p1, p2}}, {LISTENER}->onScanCompleted(Ljava/lang/String;Landroid/net/Uri;)V
+    :done
+    return-void
+.end method
+'''
+    (folder / "FinalPhotoPreview.smali").write_text(waiter, encoding='utf-8')
+    (folder / "FinalPhotoPreview$Scan.smali").write_text(scan, encoding='utf-8')
+
 def blob_fixup_strip_oem_permissions(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
     # Strip undefined OEM permission gates from component declarations while
     # keeping the components registered.
@@ -3997,6 +4341,7 @@ blob_fixups: blob_fixups_user_type = {
         .call(blob_fixup_opluscamera_font)
         .call(blob_fixup_opluscamera_blur_seginit_guard)
         .call(blob_fixup_opluscamera_third_party_gallery)
+        .call(blob_fixup_opluscamera_final_photo_preview)
         .call(blob_fixup_opluscamera_qr_mlkit)
         .call(blob_fixup_opluscamera_aac_stereo)
         .call(blob_fixup_opluscamera_settings_watermark)
