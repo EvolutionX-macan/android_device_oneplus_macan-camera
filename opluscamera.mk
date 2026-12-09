@@ -16,13 +16,41 @@ PRODUCT_COPY_FILES += \
     $(OPLUS_CAMERA_PATH)/configs/permissions/com.oplus.android-features.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/com.oplus.android-features.xml \
     $(OPLUS_CAMERA_PATH)/configs/permissions/oplus_google_lens_config.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/oplus_google_lens_config.xml \
     $(OPLUS_CAMERA_PATH)/configs/permissions/privapp-permissions-oplus.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/privapp-permissions-oplus.xml \
+    $(OPLUS_CAMERA_PATH)/configs/permissions/privapp-permissions-opgallery.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/privapp-permissions-opgallery.xml \
     $(OPLUS_CAMERA_PATH)/configs/framework/androidx.camera.extensions.impl.jar:$(TARGET_COPY_OUT_SYSTEM_EXT)/framework/androidx.camera.extensions.impl.jar \
+    $(OPLUS_CAMERA_PATH)/configs/sysconfig/aiunit.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/sysconfig/aiunit.xml \
     $(OPLUS_CAMERA_PATH)/configs/sysconfig/hiddenapi-package-oplus-whitelist.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/sysconfig/hiddenapi-package-oplus-whitelist.xml
 
 # OplusCamera buffer exchange helpers.
 PRODUCT_PACKAGES += \
     libNativeWinBuffExchange_camera_app_lib \
     libHeifEncoderWrapper_camera_app_lib
+
+# OnePlus Gallery, AIUnit and Private Safe
+PRODUCT_PACKAGES += \
+    OplusSafePermissions \
+    libQnnHtp_gallery_app_lib \
+    libQnnHtpPrepare_gallery_app_lib \
+    libQnnHtpV81CalculatorStub_gallery_app_lib \
+    libQnnHtpV81Stub_gallery_app_lib \
+    libQnnSaver_gallery_app_lib \
+    libQnnSystem_gallery_app_lib \
+    libaiunit_base_jni_aiunit_app_lib \
+    libaiunit_framework_aiunit_app_lib \
+    libaiunit_framework_jni_aiunit_app_lib \
+    libaiunit_sdk_core_aiunit_app_lib \
+    libc++_aiunit_app_lib \
+    libc++_shared_aiunit_app_lib \
+    libcore_tokenizers_aiunit_app_lib \
+    libdatastore_shared_counter_aiunit_app_lib \
+    libdmabufheap_aiunit_app_lib \
+    libopencv_java4_aiunit_app_lib
+
+# AIUnit sends ro.build.version.ota with its cloud requests. Unset, the AI
+# editor's eraser and recompose get empty results. Use the stock build the
+# gallery and AIUnit come from.
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
+    ro.build.version.ota=CPH2769_11.C.17_1170_202611052047
 
 # Properties
 PRODUCT_PRODUCT_PROPERTIES += \
@@ -89,6 +117,11 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.build.version.oplus.api=40 \
     ro.build.version.oplus.sub_api=25 \
     ro.vendor.oplus.vendorxml.enable=1
+
+# The build caps ro.product.first_api_level at 32; the gallery reads this
+# instead to show its AI editors. Keep it at PRODUCT_SHIPPING_API_LEVEL.
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
+    ro.oplus.first_api_level=36
 
 # Camera
 $(call soong_config_set,libgui,num_buffer_slots,96)

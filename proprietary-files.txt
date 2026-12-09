@@ -243,3 +243,24 @@ system_ext/lib64/libbsproxy.so
 system_ext/lib64/libcsextimpl.so;DISABLE_CHECKELF
 system_ext/lib64/liboplus-uah-client.so;MODULE_SUFFIX=_system_ext
 system_ext/lib64/vendor.oplus.hardware.cameraMDM@1.0.so
+
+# OnePlus Gallery - from OnePlus 15R (OxygenOS 17.0.1.200 CPH2769_11.C.17)
+my_stock/priv-app/OppoGallery2/OppoGallery2.apk:system_ext/priv-app/OppoGallery2/OppoGallery2.apk;OVERRIDES=Glimpse,Gallery2
+odm/lib64/libQnnHtp.so:system_ext/priv-app/OppoGallery2/lib/arm64/libQnnHtp.so;EXTRACT_ONLY
+odm/lib64/libQnnHtpPrepare.so:system_ext/priv-app/OppoGallery2/lib/arm64/libQnnHtpPrepare.so;EXTRACT_ONLY
+odm/lib64/libQnnHtpV81CalculatorStub.so:system_ext/priv-app/OppoGallery2/lib/arm64/libQnnHtpV81CalculatorStub.so;EXTRACT_ONLY
+odm/lib64/libQnnHtpV81Stub.so:system_ext/priv-app/OppoGallery2/lib/arm64/libQnnHtpV81Stub.so;EXTRACT_ONLY
+odm/lib64/libQnnSaver.so:system_ext/priv-app/OppoGallery2/lib/arm64/libQnnSaver.so;EXTRACT_ONLY
+odm/lib64/libQnnSystem.so:system_ext/priv-app/OppoGallery2/lib/arm64/libQnnSystem.so;EXTRACT_ONLY
+my_stock/priv-app/AIUnit/AIUnit.apk:system_ext/priv-app/AIUnit/AIUnit.apk
+my_stock/priv-app/AIUnit/lib/arm64/libaiunit_base_jni.so:system_ext/priv-app/AIUnit/lib/arm64/libaiunit_base_jni.so;EXTRACT_ONLY
+my_stock/priv-app/AIUnit/lib/arm64/libaiunit_framework_jni.so:system_ext/priv-app/AIUnit/lib/arm64/libaiunit_framework_jni.so;EXTRACT_ONLY
+my_stock/priv-app/AIUnit/lib/arm64/libaiunit_framework.so:system_ext/priv-app/AIUnit/lib/arm64/libaiunit_framework.so;EXTRACT_ONLY
+my_stock/priv-app/AIUnit/lib/arm64/libaiunit_sdk_core.so:system_ext/priv-app/AIUnit/lib/arm64/libaiunit_sdk_core.so;EXTRACT_ONLY
+my_stock/priv-app/AIUnit/lib/arm64/libcore_tokenizers.so:system_ext/priv-app/AIUnit/lib/arm64/libcore_tokenizers.so;EXTRACT_ONLY
+my_stock/priv-app/AIUnit/lib/arm64/libc++_shared.so:system_ext/priv-app/AIUnit/lib/arm64/libc++_shared.so;EXTRACT_ONLY
+my_stock/priv-app/AIUnit/lib/arm64/libc++.so:system_ext/priv-app/AIUnit/lib/arm64/libc++.so;EXTRACT_ONLY
+my_stock/priv-app/AIUnit/lib/arm64/libdatastore_shared_counter.so:system_ext/priv-app/AIUnit/lib/arm64/libdatastore_shared_counter.so;EXTRACT_ONLY
+my_stock/priv-app/AIUnit/lib/arm64/libdmabufheap.so:system_ext/priv-app/AIUnit/lib/arm64/libdmabufheap.so;EXTRACT_ONLY
+my_stock/priv-app/AIUnit/lib/arm64/libopencv_java4.so:system_ext/priv-app/AIUnit/lib/arm64/libopencv_java4.so;EXTRACT_ONLY
+my_stock/app/FileEncryption/FileEncryption.apk:system_ext/priv-app/FileEncryption/FileEncryption.apk

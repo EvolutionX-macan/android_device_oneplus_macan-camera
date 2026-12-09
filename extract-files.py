@@ -4393,6 +4393,483 @@ lib_fixups: lib_fixups_user_type = {
     ): lib_fixup_system_ext_suffix,
 }
 
+# OnePlus Gallery (OppoGallery2), AIUnit and Private Safe (FileEncryption),
+# from OxygenOS 17.0.1.200 (CPH2769_11.C.17). Helper classes live in smali/.
+
+_OPPOGALLERY_SMALI = Path(__file__).resolve().parent / 'smali'
+
+
+def _oppogallery_find_smali(tmp_dir, rel: str) -> Path:
+    hits = list(Path(tmp_dir).glob(f'smali*/{rel}'))
+    if len(hits) != 1:
+        raise ValueError(f'{rel}: expected 1 smali file, found {len(hits)}')
+    return hits[0]
+
+
+def _oppogallery_add_helper(anchor: Path, anchor_rel: str, app: str, helper_rel: str):
+    # Put the helper in the same smali dir (dex) as the class that calls it.
+    dst = anchor.parents[len(anchor_rel.split('/')) - 1] / helper_rel
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(_OPPOGALLERY_SMALI / app / helper_rel, dst)
+
+
+def blob_fixup_oppogallery_unpack(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    if tmp_dir is None:
+        return
+
+    run_cmd([java_path, '-Xmx16g', '-jar', apktool_path, 'd', file_path, '-o', tmp_dir, '-f'])
+
+
+def blob_fixup_oppogallery_pack(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    if tmp_dir is None:
+        return
+
+    run_cmd([java_path, '-Xmx16g', '-jar', apktool_path, 'b', tmp_dir, '-o', file_path])
+
+
+def blob_fixup_oppogallery_receiver_flags(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # ColorOS lets its own apps register receivers without RECEIVER_EXPORTED
+    # or RECEIVER_NOT_EXPORTED; AOSP throws. Clear EXPORTED (0x2) and set
+    # NOT_EXPORTED (0x4) at the ActionReceiver registration.
+    if tmp_dir is None:
+        return
+
+    smali = _oppogallery_find_smali(
+        tmp_dir, 'com/oplus/gallery/foundation/uikit/broadcast/bus/ActionReceiver.smali')
+    data = smali.read_text(encoding='utf-8')
+    fixed, count = re.subn(
+        r'(    iget (v\d+), v\d+, L[^;]+;->c:I\n)'
+        r'(\n    move-object v3, p0\n(?:\n    \.line \d+\n)?'
+        r'    invoke-virtual/range \{v\d+ \.\. \2\}, Landroid/content/Context;->registerReceiver\()',
+        lambda m: f'{m[1]}\n    and-int/lit8 {m[2]}, {m[2]}, -0x3\n\n    or-int/lit8 {m[2]}, {m[2]}, 0x4\n{m[3]}',
+        data,
+    )
+    if count != 1:
+        raise ValueError(f'OppoGallery2 receiver flags: expected 1, patched {count}')
+    smali.write_text(fixed, encoding='utf-8')
+
+
+# Stock app features (my_region/etc/extension/com.oplus.app-features.xml).
+# ColorOS serves them from a provider in oplus-services that isn't running
+# here, so the gallery gets "" for its server URLs and the Text tab fonts,
+# stickers and watermarks fail with "Expected URL scheme 'http' or 'https'".
+_OPPOGALLERY_APP_FEATURE_STRINGS = {
+    'com.oplus.gallery3d.videoeditor_url': 'https://fourier-videoclip-eu.allawnos.com',
+    'com.oplus.gallery3d.rm_editor_url': 'https://rl-videoclip-fr.allawntech.com',
+    'com.oplus.gallery3d.aihd_url': 'https://realme-ai-nl.allawntech.com/',
+    'com.oplus.aipaint.area': 'EUEX',
+}
+
+
+def blob_fixup_oppogallery_app_feature_fallback(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    if tmp_dir is None:
+        return
+
+    smali = _oppogallery_find_smali(tmp_dir, 'com/oplus/coreapp/appfeature/a.smali')
+    data = smali.read_text(encoding='utf-8')
+    sig = 'public static d(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;'
+    body = [
+        '    .locals 2',
+        '',
+        '    const-string v0, "String"',
+        '',
+        '    invoke-static {p0, p1, v0}, Lcom/oplus/coreapp/appfeature/a;->e(Landroid/content/ContentResolver;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;',
+        '',
+        '    move-result-object v0',
+        '',
+        '    if-eqz v0, :macan_fallback',
+        '',
+        '    invoke-virtual {v0}, Ljava/lang/String;->isEmpty()Z',
+        '',
+        '    move-result v1',
+        '',
+        '    if-nez v1, :macan_fallback',
+        '',
+        '    return-object v0',
+        '',
+        '    :macan_fallback',
+    ]
+    for i, (key, value) in enumerate(_OPPOGALLERY_APP_FEATURE_STRINGS.items()):
+        body += [
+            f'    const-string v0, "{key}"',
+            '',
+            '    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z',
+            '',
+            '    move-result v1',
+            '',
+            f'    if-eqz v1, :macan_next_{i}',
+            '',
+            f'    const-string v0, "{value}"',
+            '',
+            '    return-object v0',
+            '',
+            f'    :macan_next_{i}',
+        ]
+    body += ['    const-string v0, ""', '', '    return-object v0', '']
+    fixed = _replace_smali_method(data, sig, '\n'.join(body) + '\n')
+    if fixed == data:
+        raise ValueError('OppoGallery2 app feature getString not found')
+    smali.write_text(fixed, encoding='utf-8')
+
+
+def blob_fixup_oppogallery_manifest(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # oplus-fwk wrapper stubs, so Oplus framework classes resolve, and drop
+    # undefined OEM permission gates that make components unreachable. Keep
+    # com.oplus.permission.safe.*, which OplusSafePermissions declares. Let
+    # the gallery see the system wallpaper picker for "Set as wallpaper"; its
+    # queries only name the ColorOS one.
+    if tmp_dir is None:
+        return
+
+    manifest = Path(tmp_dir) / 'AndroidManifest.xml'
+    data = manifest.read_text(encoding='utf-8')
+    sdk = '<uses-library android:name="com.oplus.camera.unit.sdk" android:required="false"/>'
+    if 'oplus.camera.stubs' not in data:
+        if sdk not in data:
+            raise ValueError('OppoGallery2 camera unit sdk uses-library not found')
+        data = data.replace(
+            sdk, '<uses-library android:name="oplus.camera.stubs" android:required="false"/>\n        ' + sdk, 1)
+    queries = '<queries>'
+    if 'android.service.wallpaper.CROP_AND_SET_WALLPAPER' not in data:
+        if data.count(queries) != 1:
+            raise ValueError('OppoGallery2 queries element not found')
+        data = data.replace(queries, queries + (
+            '\n        <intent>'
+            '\n            <action android:name="android.service.wallpaper.CROP_AND_SET_WALLPAPER"/>'
+            '\n            <data android:mimeType="image/*"/>'
+            '\n        </intent>'), 1)
+    data = re.sub(
+        r'\s+android:permission="(?!com\.oplus\.permission\.safe\.)(?:oplus|oppo|com\.oplus|com\.oppo|com\.heytap)[^"]*"',
+        '',
+        data,
+    )
+    manifest.write_text(data, encoding='utf-8')
+
+
+def blob_fixup_oppogallery_system_share_sheet(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # ShareHelper.i: the secure-container check (owh.m0) picks the Android
+    # chooser over the gallery's own share page (privacy panel, Quick Share
+    # card). Force that branch here only: PhotoMenuShareActionRule reads m0
+    # too and would block sharing.
+    if tmp_dir is None:
+        return
+
+    smali = _oppogallery_find_smali(tmp_dir, 'com/oplus/gallery/business_lib/helper/ShareHelper.smali')
+    data = smali.read_text(encoding='utf-8')
+    fixed, count = re.subn(
+        r'(sget-object (\w+), Lcom/oplus/aiunit/vision/owh;->m0:Lkotlin/Lazy;\n'
+        r'(?:.*\n){1,60}?\s*invoke-virtual \{\2\}, Ljava/lang/Boolean;->booleanValue\(\)Z\n'
+        r'(?:[ \t]*(?:\.line \d+)?\n)*?[ \t]*move-result \2\n)',
+        lambda m: m.group(1) + f'\n    const/4 {m.group(2)}, 0x1\n',
+        data,
+    )
+    if count != 1:
+        raise ValueError(f'OppoGallery2 ShareHelper container check: expected 1, patched {count}')
+    smali.write_text(fixed, encoding='utf-8')
+
+
+_OPPOGALLERY_GCLOUD_OFF = """
+    const-string v0, "feature_is_support_google_cloud"
+
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-nez v0, :macan_no_gcloud
+
+    const-string v0, "feature_is_support_google_cloud_local"
+
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-eqz v0, :macan_gcloud_next
+
+    :macan_no_gcloud
+    sget-object v0, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;
+
+    return-object v0
+
+    :macan_gcloud_next
+"""
+
+
+def blob_fixup_oppogallery_no_google_cloud(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # Google Photos backup ("not installed" banner, "Restore from Google
+    # Photos", Settings > Backup): report the features as unsupported.
+    if tmp_dir is None:
+        return
+
+    smali = _oppogallery_find_smali(
+        tmp_dir, 'com/oplus/gallery/framework/abilities/config/storage/OtherSystemStorage.smali')
+    data = smali.read_text(encoding='utf-8')
+    head = ('.method public final h(Lcom/oplus/aiunit/vision/ixa;Z)Ljava/lang/Boolean;\n'
+            '    .locals 8\n')
+    start = data.find(head)
+    end = data.find('move-result-object p1\n', start) if start >= 0 else -1
+    if end < 0 or 'feature_is_support_google_cloud_local' not in data:
+        raise ValueError('OppoGallery2 OtherSystemStorage.h not found')
+    end += len('move-result-object p1\n')
+    smali.write_text(data[:end] + _OPPOGALLERY_GCLOUD_OFF + data[end:], encoding='utf-8')
+
+
+def _oppogallery_patch_settings_xml(tmp_dir, fn):
+    xml = Path(tmp_dir) / 'res/xml/setting_album_settings.xml'
+    xml.write_text(fn(xml.read_text(encoding='utf-8')), encoding='utf-8')
+
+
+def blob_fixup_oppogallery_hide_share_settings(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # Settings > Sharing (remove personal information, compatible formats)
+    # only applies to the gallery's own share page, gone with the chooser.
+    if tmp_dir is None:
+        return
+
+    def fix(data):
+        old = 'android:key="pref_category_key_sending">'
+        if data.count(old) != 1:
+            raise ValueError('OppoGallery2 pref_category_key_sending not found')
+        return data.replace(old, 'android:key="pref_category_key_sending" app:isPreferenceVisible="false">')
+
+    _oppogallery_patch_settings_xml(tmp_dir, fix)
+
+
+def blob_fixup_oppogallery_settings_prefs_visible(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # "Show Locked album" and "Label AI content" start hidden and onResume
+    # shows them after the first layout, so they animate in and the rows
+    # below jump. Start them visible; onResume still hides unsupported ones.
+    if tmp_dir is None:
+        return
+
+    def fix(data):
+        for key in ('pref_key_safe_box_album', 'pref_key_AI_logo'):
+            data, count = re.subn(
+                r'(<[^<>]*android:key="' + key + r'"[^<>]*app:isPreferenceVisible=")false(")',
+                r'\1true\2',
+                data,
+            )
+            if count != 1:
+                raise ValueError(f'OppoGallery2 hidden preference {key} not found')
+        return data
+
+    _oppogallery_patch_settings_xml(tmp_dir, fix)
+
+
+def blob_fixup_oppogallery_share_preview(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # Share the real file through the gallery's FileProvider: the gallery's
+    # item id isn't the MediaStore _id here, so its content://media URIs
+    # point at the wrong rows. Also put EXTRA_STREAM into ClipData so the
+    # chooser shows a preview and forwards the read grant. See ShareClip.
+    if tmp_dir is None:
+        return
+
+    rel = 'com/oplus/gallery/business_lib/helper/ShareHelper$showShareDialog$2.smali'
+    smali = _oppogallery_find_smali(tmp_dir, rel)
+    _oppogallery_add_helper(smali, rel, 'OppoGallery2', 'com/macan/gallery/ShareClip.smali')
+    data = smali.read_text(encoding='utf-8')
+    fixed, count = re.subn(
+        r'invoke-static \{(\w+), (\w+)\}, Landroid/content/Intent;->createChooser'
+        r'\(Landroid/content/Intent;Ljava/lang/CharSequence;\)Landroid/content/Intent;'
+        r'(?=\n(?:[ \t]*(?:\.line \d+)?\n)*?[ \t]*move-result-object \1\n'
+        r'(?:[ \t]*(?:\.line \d+)?\n)*?[ \t]*invoke-virtual \{(\w+), \1\}, Landroid/content/Context;->startActivity)',
+        r'invoke-static {\3, \1}, Lcom/macan/gallery/ShareClip;->addClipData(Landroid/content/Context;Landroid/content/Intent;)Landroid/content/Intent;'
+        '\n\n    move-result-object \\1\n\n    '
+        r'invoke-static {\1, \2}, Landroid/content/Intent;->createChooser(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;',
+        data,
+    )
+    if count != 1:
+        raise ValueError(f'OppoGallery2 showShareDialog createChooser: expected 1, patched {count}')
+    smali.write_text(fixed, encoding='utf-8')
+
+    smali = _oppogallery_find_smali(tmp_dir, 'com/oplus/gallery/business_lib/helper/ShareHelper.smali')
+    data = smali.read_text(encoding='utf-8')
+    head = '.method public static c(Lcom/oplus/aiunit/vision/zrv;)Landroid/net/Uri;\n    .locals 3\n'
+    if data.count(head) != 1:
+        raise ValueError('OppoGallery2 ShareHelper.c not found')
+    smali.write_text(data.replace(head, head + """
+    invoke-static {p0}, Lcom/macan/gallery/ShareClip;->uriForItem(Lcom/oplus/aiunit/vision/zrv;)Landroid/net/Uri;
+
+    move-result-object v0
+
+    if-eqz v0, :macan_share_orig
+
+    return-object v0
+
+    :macan_share_orig
+"""), encoding='utf-8')
+
+
+def blob_fixup_oppogallery_set_as_wallpaper(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # "Set as wallpaper" went straight to one cropper with a wrong media URI.
+    # Give the system wallpaper picker the real file instead. See SetAs.
+    if tmp_dir is None:
+        return
+
+    rel = 'com/oplus/aiunit/vision/z550.smali'
+    smali = _oppogallery_find_smali(tmp_dir, rel)
+    data = smali.read_text(encoding='utf-8')
+    if '.source "SetWallpaperOperation.kt"' not in data:
+        raise ValueError('OppoGallery2 z550 is not SetWallpaperOperation')
+    _oppogallery_add_helper(smali, rel, 'OppoGallery2', 'com/macan/gallery/SetAs.smali')
+    for old, new in (
+        ('invoke-static {v6}, Lcom/oplus/aiunit/vision/fyb;->c(Lcom/oplus/aiunit/vision/zrv;)Landroid/net/Uri;',
+         'invoke-static {v6}, Lcom/macan/gallery/SetAs;->uriFor(Lcom/oplus/aiunit/vision/zrv;)Landroid/net/Uri;'),
+        ('invoke-interface {v2, v0, v5, v3}, Lcom/oplus/gallery/business_lib/api/IPictureEditorDM;->a(Landroid/app/Activity;Landroid/net/Uri;Z)V',
+         'invoke-static {v0, v5, v3}, Lcom/macan/gallery/SetAs;->start(Landroid/app/Activity;Landroid/net/Uri;Z)V'),
+    ):
+        if data.count(old) != 1:
+            raise ValueError(f'OppoGallery2 SetWallpaperOperation anchor not found: {old[:60]}')
+        data = data.replace(old, new)
+    smali.write_text(data, encoding='utf-8')
+
+
+def blob_fixup_oppogallery_first_api_level(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # The build caps ro.product.first_api_level at 32, and the gallery
+    # hides the AI editors (deblur, reflection removal, clarity,
+    # composition) below 35. Read ro.oplus.first_api_level, which
+    # opluscamera.mk sets to the real shipping level, instead: in code,
+    # and in the string resource behind the first_api_level config key.
+    if tmp_dir is None:
+        return
+
+    old, new = '"ro.product.first_api_level"', '"ro.oplus.first_api_level"'
+    count = 0
+    for smali in Path(tmp_dir).glob('smali*/**/*.smali'):
+        data = smali.read_text(encoding='utf-8', errors='ignore')
+        if old in data:
+            count += data.count(old)
+            smali.write_text(data.replace(old, new), encoding='utf-8')
+    if count == 0:
+        raise ValueError('OppoGallery2 first_api_level reads not found')
+
+    strings = Path(tmp_dir) / 'res/values/strings.xml'
+    data = strings.read_text(encoding='utf-8')
+    old = '<string name="property_ro_product_first_api_level">ro.product.first_api_level</string>'
+    new = '<string name="property_ro_product_first_api_level">ro.oplus.first_api_level</string>'
+    if data.count(old) != 1:
+        raise ValueError('OppoGallery2 first_api_level string resource not found')
+    strings.write_text(data.replace(old, new), encoding='utf-8')
+
+
+def blob_fixup_aiunit_settings_category(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # The "AI Service Engine" Settings tile only has the Oplus-only
+    # com.android.settings.category.export key, so AOSP Settings files it
+    # under no category and shows it on unrelated pages (Android version).
+    # Put it in Security & privacy > More security.
+    if tmp_dir is None:
+        return
+
+    manifest = Path(tmp_dir) / 'AndroidManifest.xml'
+    data = manifest.read_text(encoding='utf-8')
+    old = ('<meta-data android:name="com.android.settings.category.export" '
+           'android:value="com.oplus.settings.category.ia.strengthen_service"/>')
+    new = ('<meta-data android:name="com.android.settings.category" '
+           'android:value="com.android.settings.category.ia.advanced_security"/>')
+    if data.count(old) != 1:
+        raise ValueError('AIUnit Settings category metadata not found')
+    manifest.write_text(data.replace(old, new), encoding='utf-8')
+
+
+def blob_fixup_fileencryption_device_credential(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # Private Safe's password is ColorOS Settings' privacy password, which
+    # doesn't exist here. Use the device screen lock (pattern, PIN, password,
+    # biometrics) instead, skip the My Files gate before "Set as public", map
+    # the face/fingerprint enroll buttons and the password setting to AOSP
+    # Settings. See PrivacyLock.
+    if tmp_dir is None:
+        return
+
+    root = Path(tmp_dir)
+    dst = root / 'smali/com/macan/privatesafe/PrivacyLock.smali'
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(_OPPOGALLERY_SMALI / 'FileEncryption/com/macan/privatesafe/PrivacyLock.smali', dst)
+
+    g0 = root / 'smali/com/oplus/encryption/common/utils/g0.smali'
+    data = g0.read_text(encoding='utf-8')
+    sig = 'public static final a(Landroid/content/Context;)Z'
+    fixed = _replace_smali_method(
+        data,
+        sig,
+        '    .locals 1\n\n'
+        '    invoke-static {p0}, Lcom/macan/privatesafe/PrivacyLock;->isSecure(Landroid/content/Context;)Z\n\n'
+        '    move-result v0\n\n'
+        '    return v0\n',
+    )
+    if fixed == data or 'PrivacyStateProvider' not in data:
+        raise ValueError('FileEncryption password check (g0.a) not found')
+    g0.write_text(fixed, encoding='utf-8')
+
+    act = root / 'smali/com/oplus/encryption/main/activity/FileSafeActivity.smali'
+    data = act.read_text(encoding='utf-8')
+    fixed, count = re.subn(
+        r'invoke-virtual \{(\w+), (\w+), (\w+)\}, Landroidx/activity/ComponentActivity;->startActivityForResult\(Landroid/content/Intent;I\)V',
+        r'invoke-static {\1, \2, \3}, Lcom/macan/privatesafe/PrivacyLock;->startForResult(Landroid/app/Activity;Landroid/content/Intent;I)V',
+        data,
+    )
+    if 'PRIVACY_PWD_CONFIRM' not in data or 'ChooseGenericPrivacy' not in data or count < 2:
+        raise ValueError(f'FileEncryption FileSafeActivity password launches not found ({count})')
+    act.write_text(fixed, encoding='utf-8')
+
+    gate = re.compile(
+        r'(const-string (\w+), "com\.oneplus\.filemanager"\n(?:[ \t]*(?:\.line \d+)?\n)*?[ \t]*)'
+        r'invoke-static \{(\w+), \2\}, Lcom/oplus/encryption/common/utils/b0;->[ab]'
+        r'\(Landroid/content/Context;Ljava/lang/String;\)Z'
+    )
+    hits = 0
+    for smali in (root / 'smali').rglob('*.smali'):
+        data = smali.read_text(encoding='utf-8')
+        if 'com.oneplus.filemanager' not in data:
+            continue
+        fixed, count = gate.subn(
+            r'\1invoke-static {\3, \2}, Lcom/macan/privatesafe/PrivacyLock;'
+            r'->fileManagerGate(Landroid/content/Context;Ljava/lang/String;)Z',
+            data,
+        )
+        if count:
+            smali.write_text(fixed, encoding='utf-8')
+            hits += count
+    if hits != 8:
+        raise ValueError(f'FileEncryption My Files gate: expected 8, patched {hits}')
+
+    for name in ('n', 'm'):
+        smali = root / f'smali/com/oplus/encryption/settings/{name}.smali'
+        data = smali.read_text(encoding='utf-8')
+        fixed, count = re.subn(
+            r'invoke-virtual \{(\w+), (\w+), (\w+)\}, Landroidx/fragment/app/Fragment;'
+            r'->startActivityForResult\(Landroid/content/Intent;I\)V',
+            r'invoke-static {\1, \2, \3}, Lcom/macan/privatesafe/PrivacyLock;'
+            r'->startFromFragment(Landroidx/fragment/app/Fragment;Landroid/content/Intent;I)V',
+            data,
+        )
+        if count == 0 or 'oplus.intent.action.settings.' not in data:
+            raise ValueError(f'FileEncryption settings/{name}.smali biometric launch not found')
+        smali.write_text(fixed, encoding='utf-8')
+
+    smali = root / 'smali/com/oplus/encryption/settings/EncryptionSettingsFragment.smali'
+    data = smali.read_text(encoding='utf-8')
+    old = '"oplus.intent.action.settings.PRIVACY_PWD_SETTINGS"'
+    if data.count(old) != 1:
+        raise ValueError('FileEncryption PRIVACY_PWD_SETTINGS launch not found')
+    smali.write_text(data.replace(old, '"android.app.action.SET_NEW_PASSWORD"'), encoding='utf-8')
+
+
+def blob_fixup_fileencryption_secure_settings(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    if tmp_dir is None:
+        return
+
+    manifest = Path(tmp_dir) / 'AndroidManifest.xml'
+    data = manifest.read_text(encoding='utf-8')
+    perm = '<uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>'
+    if perm not in data:
+        manifest.write_text(data.replace('<application ', perm + '\n    <application ', 1), encoding='utf-8')
+
+
+def blob_fixup_split_20m(ctx, file, file_path, *args, **kwargs):
+    # Over GitHub's 100 MB file limit: split after fixups, vendorsetup.sh joins.
+    for part in glob.glob(f'{file_path}.part*'):
+        Path(part).unlink()
+    run_cmd(['split', '--bytes=20M', '-d', file_path, f'{file_path}.part'])
+
+
 blob_fixups: blob_fixups_user_type = {
     'system_ext/lib64/libAPSClient-cmd-jni.so': blob_fixup()
         .call(blob_fixup_apsclient_force_java_heif),
@@ -4419,7 +4896,33 @@ blob_fixups: blob_fixups_user_type = {
         .call(blob_fixup_strip_oem_permissions)
         .apktool_pack()
         .stripzip()
-        .call(lambda ctx, file, file_path, *args, **kwargs: run_cmd(['split', '--bytes=20M', '-d', file_path, f'{file_path}.part']), need_tmp_dir=False),
+        .call(blob_fixup_split_20m, need_tmp_dir=False),
+    'system_ext/priv-app/OppoGallery2/OppoGallery2.apk': blob_fixup()
+        .call(blob_fixup_oppogallery_unpack)
+        .call(blob_fixup_oppogallery_receiver_flags)
+        .call(blob_fixup_oppogallery_app_feature_fallback)
+        .call(blob_fixup_oppogallery_manifest)
+        .call(blob_fixup_oppogallery_system_share_sheet)
+        .call(blob_fixup_oppogallery_no_google_cloud)
+        .call(blob_fixup_oppogallery_hide_share_settings)
+        .call(blob_fixup_oppogallery_settings_prefs_visible)
+        .call(blob_fixup_oppogallery_share_preview)
+        .call(blob_fixup_oppogallery_set_as_wallpaper)
+        .call(blob_fixup_oppogallery_first_api_level)
+        .call(blob_fixup_oppogallery_pack)
+        .stripzip()
+        .call(blob_fixup_split_20m, need_tmp_dir=False),
+    'system_ext/priv-app/AIUnit/AIUnit.apk': blob_fixup()
+        .call(blob_fixup_apktool_unpack_manifest)
+        .call(blob_fixup_aiunit_settings_category)
+        .apktool_pack()
+        .stripzip(),
+    'system_ext/priv-app/FileEncryption/FileEncryption.apk': blob_fixup()
+        .call(blob_fixup_apktool_unpack_full)
+        .call(blob_fixup_fileencryption_device_credential)
+        .call(blob_fixup_fileencryption_secure_settings)
+        .apktool_pack()
+        .stripzip(),
 }  # fmt: skip
 
 namespace_imports = [

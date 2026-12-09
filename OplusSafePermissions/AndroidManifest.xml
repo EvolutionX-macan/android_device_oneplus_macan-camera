@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Declares the Oplus "safe" permissions that stock ColorOS defines in its
+     framework. Stock apps request them, and AIUnitService requires
+     com.oplus.permission.safe.AUTHENTICATE from its callers. Without a
+     declaration the grants are dropped and binding AIUnit fails. The old
+     port injected these into SecurityPermission.apk; this replaces it.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.oplus.safepermissions"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <permission android:name="oplus.permission.OPLUS_COMPONENT_SAFE" android:protectionLevel="signature|privileged" />
+    <permission android:name="oppo.permission.OPPO_COMPONENT_SAFE" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.AI_APP" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.APP_MANAGER" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.ASSISTANT" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.AUTHENTICATE" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.CAMERA" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.CAR_LINK" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.CONNECTIVITY" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.IOT" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.LOG" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.MEDIA" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.PHONE" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.PICTURE" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.POWER" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.PRIVATE" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.PROTECT" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.READ_COMMON" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.SAFE_MANAGER" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.SAU" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.SECURITY" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.SETTINGS" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.SETTINGS_SEARCH" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.WINDOW" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.ACCOUNTS" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.BACKUP" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oplus.permission.safe.CAR_FILE_SHARE_SYNERGY" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oppo.permission.safe.ACCOUNTS" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oppo.permission.safe.CLOUD" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oppo.permission.safe.CONNECTIVITY" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oppo.permission.safe.SETTINGS" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oppo.permission.safe.AI_APP" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oppo.permission.safe.AUTHENTICATE" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oppo.permission.safe.CAMERA" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oppo.permission.safe.PRIVATE" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oppo.permission.safe.SAU" android:protectionLevel="signature|privileged" />
+    <permission android:name="com.oppo.permission.safe.SECURITY" android:protectionLevel="signature|privileged" />
+
+    <application android:hasCode="false" android:label="Oplus safe permissions" />
+</manifest>

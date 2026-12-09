@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    AIUnit downloads the gallery's AI editor plugins (deblur, reflection
+    removal, quality enhancement, composition, AI face) in the background,
+    and only when the active network is validated Wi-Fi. The background
+    network restriction leaves a background app no active network, so it
+    never sees Wi-Fi and the plugins never download. Stock leaves this to
+    the ColorOS framework; allowlisting AIUnit exempts it here.
+-->
+<config>
+    <allow-in-power-save package="com.oplus.aiunit" />
+</config>
