@@ -4177,6 +4177,34 @@ def blob_fixup_oppogallery_first_api_level(ctx, file, file_path, *args, tmp_dir=
     strings.write_text(data.replace(old, new), encoding='utf-8')
 
 
+def blob_fixup_oppogallery_no_video_wallpaper(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # Setting a video as wallpaper needs the ColorOS wallpaper app
+    # (com.oplus.wallpapers): without it the gallery waits on "Processing"
+    # forever. Report video wallpaper as unsupported, which hides the
+    # entry for videos; photos keep "Set as wallpaper".
+    if tmp_dir is None:
+        return
+
+    hits = []
+    for smali in Path(tmp_dir).glob('smali*/**/*.smali'):
+        data = smali.read_text(encoding='utf-8', errors='ignore')
+        if '.source "OtherSystemStorage.kt"' in data and '"com.oplus.wallpapers.video_wallpaper"' in data:
+            hits.append((smali, data))
+    if len(hits) != 1:
+        raise ValueError(f'OppoGallery2 video wallpaper check not found ({len(hits)})')
+    smali, data = hits[0]
+
+    key = data.index('"com.oplus.wallpapers.video_wallpaper"')
+    start = data.rindex('.method ', 0, key)
+    end = data.index('.end method', key) + len('.end method')
+    method = data[start:end]
+    if not method.split('\n', 1)[0].endswith(')Z') or method.count('return p0') != 1:
+        raise ValueError('OppoGallery2 video wallpaper check changed')
+    method = method.replace('return p0', 'const/4 p0, 0x0\n\n    return p0')
+
+    smali.write_text(data[:start] + method + data[end:], encoding='utf-8')
+
+
 def blob_fixup_oppogallery_view_snapshot(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
     # Opening a Create tab card (Slow-mo playback, ...) snapshots the card
     # for the transition by drawing it on a software Bitmap canvas, which
@@ -4409,6 +4437,7 @@ blob_fixups: blob_fixups_user_type = {
         .call(blob_fixup_oppogallery_set_as_wallpaper)
         .call(blob_fixup_oppogallery_first_api_level)
         .call(blob_fixup_oppogallery_view_snapshot)
+        .call(blob_fixup_oppogallery_no_video_wallpaper)
         .call(blob_fixup_oppogallery_pack)
         .stripzip()
         .call(blob_fixup_split_20m, need_tmp_dir=False),
