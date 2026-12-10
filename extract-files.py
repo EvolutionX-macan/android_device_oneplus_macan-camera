@@ -307,81 +307,6 @@ def blob_fixup_opluscamera_aac_stereo(ctx, file, file_path, *args, tmp_dir=None,
 
     codec_smali.write_text(fixed, encoding='utf-8')
 
-def blob_fixup_opluscamera_settings_watermark(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
-    # The viewfinder watermark switches belong to the AI master watermark,
-    # which picks its style in the OPlus Gallery editor. This ROM does not
-    # ship that app, so the switches never worked. Turn the AI master
-    # watermark off: the switches go away, as on COS 16, and the Settings
-    # watermark covers photos and videos.
-    #
-    # CameraConfig reads overrides (override_config_data) into a map that
-    # takes precedence over the encrypted oplus_camera_config, and stock
-    # already hardcodes one override there once the config is initialized.
-    # Add ours next to it, so it also holds after the app data is cleared.
-    if tmp_dir is None:
-        return
-
-    root = Path(tmp_dir)
-    config = next(root.glob('smali*/com/oplus/camera/configure/CameraConfig.smali'), None)
-    if config is None:
-        raise ValueError('OplusCamera CameraConfig smali not found')
-    data = config.read_text(encoding='utf-8')
-    key = 'com.oplus.camera.support.ai.master.watermark'
-    if f'"{key}"' in data:
-        raise ValueError(f'OplusCamera CameraConfig already mentions {key}')
-
-    method = re.search(
-        r'(?ms)^(\.method public static \w+\(\)V\n    \.(?:locals|registers) \d+\n)'
-        r'((?:(?!^\.end method).)*?'
-        r'    sget-object v\d+, (Lcom/oplus/camera/configure/CameraConfig;->\w+:Ljava/util/concurrent/ConcurrentHashMap;)\n'
-        r'(?:(?!^\.end method).)*?"com\.oplus\.camera\.feature\.delay\.init\.support"'
-        r'(?:(?!^\.end method).)*?^\.end method)',
-        data,
-    )
-    if method is None:
-        raise ValueError('OplusCamera CameraConfig override hook not found')
-    if not re.search(r'\.(?:locals|registers) ([3-9]|\d\d)', method.group(1)):
-        raise ValueError('OplusCamera CameraConfig override hook has too few registers')
-    override = (
-        f'    sget-object v0, {method.group(3)}\n\n'
-        f'    const-string v1, "{key}"\n\n'
-        '    const-string v2, "false"\n\n'
-        '    invoke-virtual {v0, v1, v2}, Ljava/util/concurrent/ConcurrentHashMap;->'
-        'put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;\n\n'
-    )
-    data = data[:method.start(2)] + override + data[method.start(2):]
-    config.write_text(data, encoding='utf-8')
-
-    # The Settings page defaults the watermark position to a translated label
-    # ("Top right" in English) instead of one of its values, so a fresh data
-    # directory stores a position the watermark creator does not know and the
-    # watermark lands in the center. Use the value the label resource is named
-    # after.
-    positions = (
-        'upper_left_corner',
-        'bottom_left_corner',
-        'center',
-        'upper_right_corner',
-        'bottom_right_corner',
-    )
-    label = r'"@string/camera_setting_watermark_location_names_(\w+?)"'
-    for xml in root.glob('res/xml*/*.xml'):
-        data = xml.read_text(encoding='utf-8')
-        if 'pref_watermark_position_key' not in data:
-            continue
-        fixed = re.sub(
-            r'(<[^<>]*android:key="pref_watermark_position_key"[^<>]*?\w+:defaultValue=)' + label,
-            lambda m: f'{m.group(1)}"{m.group(2)}"' if m.group(2) in positions else m.group(0),
-            data,
-        )
-        fixed = re.sub(
-            r'(<[^<>]*?\w+:defaultValue=)' + label + r'([^<>]*android:key="pref_watermark_position_key")',
-            lambda m: f'{m.group(1)}"{m.group(2)}"{m.group(3)}' if m.group(2) in positions else m.group(0),
-            fixed,
-        )
-        if fixed != data:
-            xml.write_text(fixed, encoding='utf-8')
-
 def blob_fixup_opluscamera_qr_mlkit(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
     # QR scanning without AIUnit. The domestic scanner round-trips every
     # preview frame to com.oplus.aiunit's scan plugin, which this ROM does
@@ -4476,7 +4401,6 @@ blob_fixups: blob_fixups_user_type = {
         .call(blob_fixup_opluscamera_third_party_gallery)
         .call(blob_fixup_opluscamera_qr_mlkit)
         .call(blob_fixup_opluscamera_aac_stereo)
-        .call(blob_fixup_opluscamera_settings_watermark)
         .call(blob_fixup_strip_oem_permissions)
         .apktool_pack()
         .stripzip()
