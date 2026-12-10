@@ -4177,6 +4177,81 @@ def blob_fixup_oppogallery_first_api_level(ctx, file, file_path, *args, tmp_dir=
     strings.write_text(data.replace(old, new), encoding='utf-8')
 
 
+def blob_fixup_oppogallery_view_snapshot(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # Opening a Create tab card (Slow-mo playback, ...) snapshots the card
+    # for the transition by drawing it on a software Bitmap canvas, which
+    # throws "Software rendering doesn't support hardware bitmaps" when the
+    # card shows a hardware bitmap. Record the view into a Picture instead,
+    # and let Android render the Picture on the GPU when it needs to.
+    if tmp_dir is None:
+        return
+
+    sig = '.method public static g(Landroid/view/View;III)Landroid/graphics/Bitmap;'
+    hits = []
+    for smali in Path(tmp_dir).glob('smali*/**/*.smali'):
+        data = smali.read_text(encoding='utf-8', errors='ignore')
+        if '.source "ViewExt.kt"' in data and sig in data:
+            hits.append((smali, data))
+    if len(hits) != 1:
+        raise ValueError(f'OppoGallery2 view snapshot helper not found ({len(hits)})')
+    smali, data = hits[0]
+
+    start = data.index(sig)
+    end = data.index('.end method', start) + len('.end method')
+    method = data[start:end]
+
+    if method.count('    .locals 4\n') != 1:
+        raise ValueError('OppoGallery2 view snapshot locals not found')
+    method = method.replace('    .locals 4\n', '    .locals 6\n')
+
+    lines = r'(?:\s*\.line \d+)*\s*'
+    canvas = re.compile(
+        r'(move-result-object v0' + lines + r')'
+        r'invoke-static \{v0, v0\}, L[\w/$]+;->a\(Landroid/graphics/Bitmap;'
+        r'Landroid/graphics/Bitmap;\)Landroid/graphics/Canvas;' + lines +
+        r'move-result-object v2\n')
+    method, count = canvas.subn(lambda m: m.group(1) + '''new-instance v4, Landroid/graphics/Picture;
+    invoke-direct {v4}, Landroid/graphics/Picture;-><init>()V
+    invoke-virtual {v0}, Landroid/graphics/Bitmap;->getWidth()I
+    move-result v2
+    invoke-virtual {v0}, Landroid/graphics/Bitmap;->getHeight()I
+    move-result v3
+    invoke-virtual {v4, v2, v3}, Landroid/graphics/Picture;->beginRecording(II)Landroid/graphics/Canvas;
+    move-result-object v2
+''', method)
+    if count != 1:
+        raise ValueError('OppoGallery2 view snapshot canvas not found')
+
+    if method.count('return-object') != 1 or not re.search(r'return-object v0\s+\.end method$', method):
+        raise ValueError('OppoGallery2 view snapshot return not found')
+    method = re.sub(r'return-object v0(\s+\.end method)$', lambda m: '''invoke-virtual {v4}, Landroid/graphics/Picture;->endRecording()V
+    invoke-virtual {v4}, Landroid/graphics/Picture;->requiresHardwareAcceleration()Z
+    move-result v5
+    if-eqz v5, :macan_software_snapshot
+    invoke-virtual {v0}, Landroid/graphics/Bitmap;->getWidth()I
+    move-result v2
+    invoke-virtual {v0}, Landroid/graphics/Bitmap;->getHeight()I
+    move-result v3
+    invoke-virtual {v0}, Landroid/graphics/Bitmap;->recycle()V
+    sget-object v1, Landroid/graphics/Bitmap$Config;->HARDWARE:Landroid/graphics/Bitmap$Config;
+    invoke-static {v4, v2, v3, v1}, Landroid/graphics/Bitmap;->createBitmap(Landroid/graphics/Picture;IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;
+    move-result-object v1
+    sget-object v2, Landroid/graphics/Bitmap$Config;->ARGB_8888:Landroid/graphics/Bitmap$Config;
+    const/4 v3, 0x1
+    invoke-virtual {v1, v2, v3}, Landroid/graphics/Bitmap;->copy(Landroid/graphics/Bitmap$Config;Z)Landroid/graphics/Bitmap;
+    move-result-object v0
+    invoke-virtual {v1}, Landroid/graphics/Bitmap;->recycle()V
+    return-object v0
+
+    :macan_software_snapshot
+    new-instance v1, Landroid/graphics/Canvas;
+    invoke-direct {v1, v0}, Landroid/graphics/Canvas;-><init>(Landroid/graphics/Bitmap;)V
+    invoke-virtual {v1, v4}, Landroid/graphics/Canvas;->drawPicture(Landroid/graphics/Picture;)V
+    return-object v0''' + m.group(1), method)
+
+    smali.write_text(data[:start] + method + data[end:], encoding='utf-8')
+
+
 def blob_fixup_aiunit_settings_category(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
     # The "AI Service Engine" Settings tile only has the Oplus-only
     # com.android.settings.category.export key, so AOSP Settings files it
@@ -4333,6 +4408,7 @@ blob_fixups: blob_fixups_user_type = {
         .call(blob_fixup_oppogallery_share_preview)
         .call(blob_fixup_oppogallery_set_as_wallpaper)
         .call(blob_fixup_oppogallery_first_api_level)
+        .call(blob_fixup_oppogallery_view_snapshot)
         .call(blob_fixup_oppogallery_pack)
         .stripzip()
         .call(blob_fixup_split_20m, need_tmp_dir=False),
