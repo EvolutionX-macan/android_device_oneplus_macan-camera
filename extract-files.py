@@ -344,89 +344,6 @@ def blob_fixup_opluscamera_qr_mlkit(ctx, file, file_path, *args, tmp_dir=None, *
 
     raise ValueError('OplusCamera QrCodeScannerFactory smali not found')
 
-def blob_fixup_opluscamera_third_party_gallery(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
-    # Drop the OEM gallery dependency for thumbnail preview. This mirrors the
-    # upstream giulia camera-port approach: bypass the package availability
-    # gate and launch a plain ACTION_VIEW intent with read permission.
-    if tmp_dir is None:
-        return
-
-    smali = next(Path(tmp_dir).glob('smali*/com/oplus/camera/helper/GalleryHelper.smali'), None)
-    if smali is None:
-        raise ValueError('OplusCamera GalleryHelper smali not found')
-
-    data = smali.read_text(encoding='utf-8', errors='ignore')
-
-    # Register allocation changes between OplusCamera releases. Match the
-    # gate by its call/signature and result flow instead of fixed registers,
-    # and accept any obfuscated method name (u0 in COS 16, A0 in COS 17).
-    availability_pattern = (
-        r"(invoke-static \{v\d+, v\d+\}, "
-        r"Lcom/oplus/camera/util/Util;->\w+\(Landroid/app/Activity;Ljava/lang/String;\)Z\n"
-        r"(?:\n|    \.line \d+\n)*"
-        r"    move-result (?P<gallery_result>v\d+)\n"
-        r"(?:\n|    \.line \d+\n)*"
-        # COS 17.0.1 hoists the zero constant above the call
-        r"(?:    const/4 v\d+, 0x0\n"
-        r"(?:\n|    \.line \d+\n)*)?)"
-        r"    if-nez (?P=gallery_result), :cond_0\n"
-    )
-    data, availability_count = re.subn(
-        availability_pattern,
-        r"\1    goto :cond_0\n",
-        data,
-        count=1,
-    )
-    if availability_count != 1:
-        raise ValueError("OplusCamera gallery availability gate patch point not found")
-
-    q_body = (
-        '    .locals 2\n'
-        '    new-instance v0, Landroid/content/Intent;\n'
-        '\n'
-        '    const-string v1, "android.intent.action.VIEW"\n'
-        '\n'
-        '    invoke-direct {v0, v1}, Landroid/content/Intent;-><init>(Ljava/lang/String;)V\n'
-        '\n'
-        '    if-eqz p2, :cond_codex_gallery_image\n'
-        '\n'
-        '    const-string v1, "video/*"\n'
-        '\n'
-        '    goto :goto_codex_gallery_type\n'
-        '\n'
-        '    :cond_codex_gallery_image\n'
-        '    const-string v1, "image/*"\n'
-        '\n'
-        '    :goto_codex_gallery_type\n'
-        '    invoke-virtual {v0, p3, v1}, Landroid/content/Intent;->setDataAndType(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;\n'
-        '\n'
-        '    const/4 v1, 0x1\n'
-        '\n'
-        '    invoke-virtual {v0, v1}, Landroid/content/Intent;->addFlags(I)Landroid/content/Intent;\n'
-        '\n'
-        '    iget-object v1, p0, Lcom/oplus/camera/helper/GalleryHelper;->a:Landroid/app/Activity;\n'
-        '\n'
-        '    invoke-virtual {v1, v0}, Landroid/app/Activity;->startActivity(Landroid/content/Intent;)V\n'
-        '\n'
-        '    return-void\n'
-    )
-    # The thumbnail launcher is renamed between releases (q, then p): find it
-    # by signature and its thumbnail_click event instead of by name.
-    launcher = re.search(
-        r'\.method public final (\w+)\(Landroid/content/Intent;ZLandroid/net/Uri;\)V\n'
-        r'((?:(?!\.end method).)*?"thumbnail_click")',
-        data,
-        re.S,
-    )
-    if launcher is None:
-        raise ValueError('OplusCamera GalleryHelper thumbnail launcher not found')
-    fixed = _replace_smali_method(
-        data, f'public final {launcher.group(1)}(Landroid/content/Intent;ZLandroid/net/Uri;)V', q_body)
-    if fixed == data:
-        raise ValueError('OplusCamera GalleryHelper thumbnail launcher replacement failed')
-
-    smali.write_text(fixed, encoding='utf-8')
-
 def blob_fixup_strip_oem_permissions(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
     # Strip undefined OEM permission gates from component declarations while
     # keeping the components registered.
@@ -4398,7 +4315,6 @@ blob_fixups: blob_fixups_user_type = {
         .call(blob_fixup_apktool_unpack_full)
         .call(blob_fixup_opluscamera_font)
         .call(blob_fixup_opluscamera_blur_seginit_guard)
-        .call(blob_fixup_opluscamera_third_party_gallery)
         .call(blob_fixup_opluscamera_qr_mlkit)
         .call(blob_fixup_opluscamera_aac_stereo)
         .call(blob_fixup_strip_oem_permissions)
