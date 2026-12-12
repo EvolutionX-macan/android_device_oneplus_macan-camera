@@ -203,6 +203,44 @@ def blob_fixup_opluscamera_blur_seginit_guard(ctx, file, file_path, *args, tmp_d
         raise ValueError(f'OplusCamera blur size segInit guard patch point not found in {texture_smali}')
     texture_smali.write_text(fixed, encoding='utf-8')
 
+def blob_fixup_opluscamera_hide_quick_launch(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # "Quick launch" (double press a volume key with the screen off) only
+    # saves a secure setting that ColorOS's window manager acts on, so the
+    # switch does nothing here. Remove it from the settings screen the way
+    # the app does when the feature isn't supported. Double press power
+    # still opens the camera.
+    if tmp_dir is None:
+        return
+
+    gap = r'(?:\s*\.line \d+)*\s*'
+    for smali in Path(tmp_dir).glob('smali*/**/*.smali'):
+        data = smali.read_text(encoding='utf-8', errors='ignore')
+        if ('.source "CameraSettingActivityFragment.java"' not in data
+                or '"pref_camera_quick_launch_key"' not in data):
+            continue
+        pref = re.search(
+            r'const-string (v\d+), "pref_camera_quick_launch_key"' + gap +
+            r'invoke-virtual \{[vp]\d+, \1\}, L[^;]+;->\w+\(Ljava/lang/CharSequence;\)Landroidx/preference/Preference;' + gap +
+            r'move-result-object (v\d+)' + gap +
+            r'check-cast \2, Lcom/oplus/camera/ui/menu/CameraSwitchPreference;' + gap +
+            r'iput-object \2, [vp]\d+, (L[^;]+;)->(\w+):Lcom/oplus/camera/ui/menu/CameraSwitchPreference;',
+            data)
+        if pref is None:
+            raise ValueError('OplusCamera quick launch preference not found')
+        cls, field = re.escape(pref[3]), re.escape(pref[4])
+        fixed, count = re.subn(
+            r'iget-boolean (v\d+), p0, ' + cls + r'->\w+:Z(' + gap +
+            r'if-nez \1, :cond_\w+' + gap +
+            r'iget-object v\d+, p0, ' + cls + '->' + field +
+            r':Lcom/oplus/camera/ui/menu/CameraSwitchPreference;)',
+            r'const/4 \1, 0x0\2', data)
+        if count != 1:
+            raise ValueError(f'OplusCamera quick launch removal: expected 1, patched {count}')
+        smali.write_text(fixed, encoding='utf-8')
+        return
+    raise ValueError('OplusCamera CameraSettingActivityFragment not found')
+
+
 def blob_fixup_opluscamera_aac_stereo(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
     # OplusRecord feeds the camera encoder as stereo on macanc/macan, but this
     # APK can configure the ordinary AAC MediaFormat as mono for depth/video.
@@ -1080,6 +1118,7 @@ blob_fixups: blob_fixups_user_type = {
         .call(blob_fixup_opluscamera_blur_seginit_guard)
         .call(blob_fixup_opluscamera_qr_mlkit)
         .call(blob_fixup_opluscamera_aac_stereo)
+        .call(blob_fixup_opluscamera_hide_quick_launch)
         .call(blob_fixup_strip_oem_permissions)
         .apktool_pack()
         .stripzip()
