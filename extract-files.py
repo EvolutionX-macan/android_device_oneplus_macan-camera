@@ -762,6 +762,46 @@ def blob_fixup_oppogallery_first_api_level(ctx, file, file_path, *args, tmp_dir=
     strings.write_text(data.replace(old, new), encoding='utf-8')
 
 
+# ColorOS version the gallery gets: COS 16 (ro.build.version.oplus.api 38,
+# sub_api 47), as on the build the gallery was taken from.
+_OPPOGALLERY_OPLUS_API = 38
+_OPPOGALLERY_OPLUS_SUB_API = 47
+
+
+def blob_fixup_oppogallery_cos16_version(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # opluscamera.mk reports ColorOS 17 (oplus.api 40) for the COS 17
+    # camera. From 40 on, the gallery's COUI views switch to the COS 17
+    # material blur effects, which this ROM doesn't render the ColorOS way:
+    # the AI editing page in Create stops scrolling and the photo picker
+    # stutters. Give the gallery's own version checks the COS 16 values;
+    # the version strings sent to OPPO's servers are left alone.
+    if tmp_dir is None:
+        return
+
+    patterns = [
+        (re.compile(r'sget ([vp]\d+), Lcom/oplus/os/OplusBuild\$VERSION;->SDK_VERSION:I'),
+         rf'const/16 \1, {_OPPOGALLERY_OPLUS_API:#x}'),
+        (re.compile(r'sget ([vp]\d+), Lcom/oplus/os/OplusBuild\$VERSION;->SDK_SUB_VERSION:I'),
+         rf'const/16 \1, {_OPPOGALLERY_OPLUS_SUB_API:#x}'),
+        (re.compile(r'invoke-static \{\}, Lcom/oplus/os/OplusBuild;->getOplusOSVERSION\(\)I'
+                    r'((?:\s+\.line \d+)*)\s+move-result ([vp]\d+)'),
+         rf'const/16 \2, {_OPPOGALLERY_OPLUS_API:#x}\1'),
+    ]
+    counts = [0] * len(patterns)
+    for smali in Path(tmp_dir).glob('smali*/**/*.smali'):
+        data = smali.read_text(encoding='utf-8', errors='ignore')
+        if 'Lcom/oplus/os/OplusBuild' not in data:
+            continue
+        new = data
+        for i, (pattern, repl) in enumerate(patterns):
+            new, n = pattern.subn(repl, new)
+            counts[i] += n
+        if new != data:
+            smali.write_text(new, encoding='utf-8')
+    if counts != [23, 9, 14]:
+        raise ValueError(f'OppoGallery2 ColorOS version reads changed: {counts}')
+
+
 def blob_fixup_oppogallery_no_video_wallpaper(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
     # Setting a video as wallpaper needs the ColorOS wallpaper app
     # (com.oplus.wallpapers): without it the gallery waits on "Processing"
@@ -1059,6 +1099,7 @@ blob_fixups: blob_fixups_user_type = {
         .call(blob_fixup_oppogallery_view_snapshot)
         .call(blob_fixup_oppogallery_no_video_wallpaper)
         .call(blob_fixup_oppogallery_display_mode_size)
+        .call(blob_fixup_oppogallery_cos16_version)
         .call(blob_fixup_oppogallery_pack)
         .stripzip()
         .call(blob_fixup_split_20m, need_tmp_dir=False),
