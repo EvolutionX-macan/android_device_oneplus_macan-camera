@@ -790,6 +790,41 @@ def blob_fixup_oppogallery_no_video_wallpaper(ctx, file, file_path, *args, tmp_d
     smali.write_text(data[:start] + method + data[end:], encoding='utf-8')
 
 
+def blob_fixup_oppogallery_display_mode_size(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
+    # The photo page asks for a frame rate through preferredDisplayModeId,
+    # taking the first supported mode with that refresh rate. With a lower
+    # Screen resolution that mode has the full resolution, so the screen
+    # switches resolution on every photo open/close and the transitions
+    # restart. Only offer modes with the current resolution. See DisplayModes.
+    if tmp_dir is None:
+        return
+
+    call = 'invoke-virtual {v0}, Landroid/view/Display;->getSupportedModes()[Landroid/view/Display$Mode;'
+    hits = []
+    for smali in Path(tmp_dir).glob('smali*/**/*.smali'):
+        data = smali.read_text(encoding='utf-8', errors='ignore')
+        if '.source "HardwareScreenImpl.kt"' not in data or 'preferredDisplayModeId' not in data:
+            continue
+        for start in [i for i in range(len(data)) if data.startswith('.method ', i)]:
+            end = data.index('.end method', start)
+            method = data[start:end]
+            if 'iput v0, v4, Landroid/view/WindowManager$LayoutParams;->preferredDisplayModeId:I' in method:
+                hits.append((smali, data, start, end, method))
+    if len(hits) != 1:
+        raise ValueError(f'OppoGallery2 display mode request not found ({len(hits)})')
+    smali, data, start, end, method = hits[0]
+    if method.count(call) != 1:
+        raise ValueError('OppoGallery2 display mode request changed')
+    method = method.replace(
+        call,
+        'invoke-static {v0}, Lcom/macan/gallery/DisplayModes;->sameSizeModes(Landroid/view/Display;)[Landroid/view/Display$Mode;')
+    smali.write_text(data[:start] + method + data[end:], encoding='utf-8')
+
+    root = next(d for d in smali.parents if d.name.startswith('smali'))
+    rel = smali.relative_to(root).as_posix()
+    _oppogallery_add_helper(smali, rel, 'OppoGallery2', 'com/macan/gallery/DisplayModes.smali')
+
+
 def blob_fixup_oppogallery_view_snapshot(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
     # Opening a Create tab card (Slow-mo playback, ...) snapshots the card
     # for the transition by drawing it on a software Bitmap canvas, which
@@ -1023,6 +1058,7 @@ blob_fixups: blob_fixups_user_type = {
         .call(blob_fixup_oppogallery_first_api_level)
         .call(blob_fixup_oppogallery_view_snapshot)
         .call(blob_fixup_oppogallery_no_video_wallpaper)
+        .call(blob_fixup_oppogallery_display_mode_size)
         .call(blob_fixup_oppogallery_pack)
         .stripzip()
         .call(blob_fixup_split_20m, need_tmp_dir=False),
