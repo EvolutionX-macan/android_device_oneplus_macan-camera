@@ -1,5 +1,5 @@
 ## All proprietary files from this list, unless pinned and noted otherwise,
-## are from OnePlus 15R (CPH2769_17.0.1.200(EX01)).
+## are from OnePlus 15R (CPH2769_17.0.2.300(EX01)).
 
 # Camera
 my_product/app/OplusCamera/OplusCamera.apk:system_ext/priv-app/OplusCamera/OplusCamera.apk;OVERRIDES=Aperture,Camera2,GoogleCameraGo
@@ -244,7 +244,7 @@ system_ext/lib64/libcsextimpl.so;DISABLE_CHECKELF
 system_ext/lib64/liboplus-uah-client.so;MODULE_SUFFIX=_system_ext
 system_ext/lib64/vendor.oplus.hardware.cameraMDM@1.0.so
 
-# OnePlus Gallery - from OnePlus 15R (OxygenOS 17.0.1.200 CPH2769_11.C.17)
+# OnePlus Gallery - from OnePlus 15R (OxygenOS 17.0.2.300 CPH2769_11.C.18)
 my_stock/priv-app/OppoGallery2/OppoGallery2.apk:system_ext/priv-app/OppoGallery2/OppoGallery2.apk;OVERRIDES=Glimpse,Gallery2
 odm/lib64/libQnnHtp.so:system_ext/priv-app/OppoGallery2/lib/arm64/libQnnHtp.so;EXTRACT_ONLY
 odm/lib64/libQnnHtpPrepare.so:system_ext/priv-app/OppoGallery2/lib/arm64/libQnnHtpPrepare.so;EXTRACT_ONLY

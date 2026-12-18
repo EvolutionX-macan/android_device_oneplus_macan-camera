@@ -52,7 +52,7 @@ PRODUCT_PACKAGES += \
 # editor's eraser and recompose get empty results. Use the stock build the
 # gallery and AIUnit come from.
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
-    ro.build.version.ota=CPH2769_11.C.17_1170_202611052047
+    ro.build.version.ota=CPH2769_11.C.18_1180_202612071313
 
 # Properties
 PRODUCT_PRODUCT_PROPERTIES += \
@@ -71,7 +71,7 @@ PRODUCT_PRODUCT_PROPERTIES += \
     ro.build.version.oplus.api=40 \
     ro.build.version.oplus.sub_api=25 \
     ro.build.version.oplusrom=V17.0.0 \
-    ro.build.version.oplusrom.display=17.0.1 \
+    ro.build.version.oplusrom.display=17.0.2 \
     ro.build.version.oplusrom.confidential=V17.0.0 \
     ro.com.google.lens.oem_camera_package=com.oplus.camera \
     ro.com.google.lens.oem_image_package=com.oneplus.gallery,com.oplus.screenshot \

@@ -444,9 +444,19 @@ lib_fixups: lib_fixups_user_type = {
 }
 
 # OnePlus Gallery (OppoGallery2), AIUnit and Private Safe (FileEncryption),
-# from OxygenOS 17.0.1.200 (CPH2769_11.C.17). Helper classes live in smali/.
+# from OxygenOS 17.0.2.300 (CPH2769_11.C.18). Helper classes live in smali/.
 
 _OPPOGALLERY_SMALI = Path(__file__).resolve().parent / 'smali'
+
+# Gallery classes the helpers in smali/ refer to, by their OxygenOS 17.0.1.200
+# names. R8 renames them between releases; _oppogallery_classes() finds the
+# current names and _oppogallery_add_helper() rewrites the helpers.
+_OPPOGALLERY_HELPER_CLASSES = {
+    'path': 'Lcom/oplus/aiunit/vision/zrv;',
+    'media_item': 'Lcom/oplus/aiunit/vision/fbq;',
+    'context_getter': 'Lcom/oplus/aiunit/vision/e5b;',
+    'data_manager': 'Lcom/oplus/aiunit/vision/fyb;',
+}
 
 
 def _oppogallery_find_smali(tmp_dir, rel: str) -> Path:
@@ -456,11 +466,79 @@ def _oppogallery_find_smali(tmp_dir, rel: str) -> Path:
     return hits[0]
 
 
-def _oppogallery_add_helper(anchor: Path, anchor_rel: str, app: str, helper_rel: str):
-    # Put the helper in the same smali dir (dex) as the class that calls it.
-    dst = anchor.parents[len(anchor_rel.split('/')) - 1] / helper_rel
+_oppogallery_source_index = {}
+
+
+def _oppogallery_find_class(tmp_dir, source: str, *needles: str, super_class=None) -> Path:
+    # R8 renames the gallery's classes between releases but keeps their
+    # .source names. Find the one class from that source file that contains
+    # all needles (strings or compiled patterns).
+    key = str(tmp_dir)
+    index = _oppogallery_source_index.get(key)
+    if index is None:
+        index = {}
+        for smali in Path(tmp_dir).glob('smali*/**/*.smali'):
+            with open(smali, encoding='utf-8', errors='ignore') as f:
+                for _ in range(4):
+                    line = f.readline()
+                    if line.startswith('.source "'):
+                        index.setdefault(line[9:line.rindex('"')], []).append(smali)
+                        break
+        _oppogallery_source_index[key] = index
+    hits = []
+    for smali in index.get(source, []):
+        data = smali.read_text(encoding='utf-8', errors='ignore')
+        if super_class and f'\n.super {super_class}\n' not in data:
+            continue
+        if all(n.search(data) if isinstance(n, re.Pattern) else n in data for n in needles):
+            hits.append(smali)
+    if len(hits) != 1:
+        raise ValueError(f'OppoGallery2 {source}: expected 1 matching class, found {len(hits)}')
+    return hits[0]
+
+
+def _oppogallery_descriptor(smali: Path) -> str:
+    root = next(d for d in smali.parents if d.name.startswith('smali'))
+    return 'L' + smali.relative_to(root).with_suffix('').as_posix() + ';'
+
+
+def _oppogallery_classes(tmp_dir) -> dict:
+    mo = 'Lcom/oplus/gallery/business_lib/model/data/base/MediaObject;'
+    path = _oppogallery_descriptor(_oppogallery_find_class(
+        tmp_dir, 'Path.java', f'.method public final f(){mo}\n'))
+    return {
+        'path': path,
+        'media_item': _oppogallery_descriptor(_oppogallery_find_class(
+            tmp_dir, 'MediaItem.java', '.method public A()Ljava/lang/String;\n', super_class=mo)),
+        'context_getter': _oppogallery_descriptor(_oppogallery_find_class(
+            tmp_dir, 'ContextGetter.kt', '.method public static a()Landroid/content/Context;\n')),
+        'data_manager': _oppogallery_descriptor(_oppogallery_find_class(
+            tmp_dir, 'DataManager.kt', f'.method public static final c({path})Landroid/net/Uri;\n')),
+    }
+
+
+def _oppogallery_add_helper(anchor: Path, anchor_rel: str, app: str, helper_rel: str, classes=None):
+    # Put the helpers in a dex of their own: the gallery's dexes are close to
+    # the 64K reference limit (17.31's classes16 overflows with ShareClip).
+    root = anchor.parents[len(anchor_rel.split('/'))]
+    helper_dex = next((d for d in root.glob('smali*') if (d / 'com/macan/gallery').is_dir()), None)
+    if helper_dex is None:
+        numbers = [1 if d.name == 'smali' else int(d.name[len('smali_classes'):])
+                   for d in root.glob('smali*')
+                   if d.name == 'smali' or d.name[len('smali_classes'):].isdigit()]
+        helper_dex = root / f'smali_classes{max(numbers) + 1}'
+    dst = helper_dex / helper_rel
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(_OPPOGALLERY_SMALI / app / helper_rel, dst)
+    data = (_OPPOGALLERY_SMALI / app / helper_rel).read_text(encoding='utf-8')
+    for name, old in _OPPOGALLERY_HELPER_CLASSES.items():
+        if classes and old in data:
+            data = data.replace(old, classes[name])
+    dst.write_text(data, encoding='utf-8')
+
+
+def _oppogallery_rel(smali: Path) -> str:
+    root = next(d for d in smali.parents if d.name.startswith('smali'))
+    return smali.relative_to(root).as_posix()
 
 
 def blob_fixup_oppogallery_unpack(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
@@ -604,18 +682,27 @@ def blob_fixup_oppogallery_system_share_sheet(ctx, file, file_path, *args, tmp_d
     if tmp_dir is None:
         return
 
-    smali = _oppogallery_find_smali(tmp_dir, 'com/oplus/gallery/business_lib/helper/ShareHelper.smali')
+    # The share entry point taking a Set of paths; the check is the first
+    # Lazy<Boolean> after its "feature is disabled" guard.
+    head = re.compile(r'(?m)^\.method public static final \w+\(Lcom/oplus/gallery/basebiz/uikit/activity/'
+                      r'BaseActivity;Landroid/os/Bundle;L[^;]+;ILjava/util/Set;Lkotlin/jvm/functions/Function1;'
+                      r'Lcom/oplus/gallery/business_lib/menuoperation/track/TrackCallerEntry;\)V\n')
+    smali = _oppogallery_find_class(tmp_dir, 'ShareHelper.kt', head, '"key-media-path"')
     data = smali.read_text(encoding='utf-8')
-    fixed, count = re.subn(
-        r'(sget-object (\w+), Lcom/oplus/aiunit/vision/owh;->m0:Lkotlin/Lazy;\n'
-        r'(?:.*\n){1,60}?\s*invoke-virtual \{\2\}, Ljava/lang/Boolean;->booleanValue\(\)Z\n'
+    start = head.search(data).start()
+    end = data.index('\n.end method', start)
+    method, count = re.subn(
+        r'(R\$string;->base_feature_is_disabled_tip:I\n(?:.*\n){1,12}?[ \t]*return-void\n'
+        r'(?:[ \t]*(?:\.line \d+)?\n)*?[ \t]*:cond_\w+\n(?:[ \t]*(?:\.line \d+)?\n)*?'
+        r'[ \t]*sget-object (\w+), L[^;]+;->\w+:Lkotlin/Lazy;\n'
+        r'(?:.*\n){1,20}?\s*invoke-virtual \{\2\}, Ljava/lang/Boolean;->booleanValue\(\)Z\n'
         r'(?:[ \t]*(?:\.line \d+)?\n)*?[ \t]*move-result \2\n)',
         lambda m: m.group(1) + f'\n    const/4 {m.group(2)}, 0x1\n',
-        data,
+        data[start:end],
     )
     if count != 1:
         raise ValueError(f'OppoGallery2 ShareHelper container check: expected 1, patched {count}')
-    smali.write_text(fixed, encoding='utf-8')
+    smali.write_text(data[:start] + method + data[end:], encoding='utf-8')
 
 
 _OPPOGALLERY_GCLOUD_OFF = """
@@ -650,16 +737,17 @@ def blob_fixup_oppogallery_no_google_cloud(ctx, file, file_path, *args, tmp_dir=
     if tmp_dir is None:
         return
 
-    smali = _oppogallery_find_smali(
-        tmp_dir, 'com/oplus/gallery/framework/abilities/config/storage/OtherSystemStorage.smali')
+    # The Boolean config lookup: p1 is a config key object, a() its name.
+    head = re.compile(r'\.method public final \w+\((L[^;]+;)Z\)Ljava/lang/Boolean;\n    \.locals 8\n'
+                      r'(?:[ \t]*(?:\.line \d+)?\n)*?[ \t]*invoke-virtual \{p1\}, \1->a\(\)Ljava/lang/String;\n'
+                      r'(?:[ \t]*(?:\.line \d+)?\n)*?[ \t]*move-result-object p1\n')
+    smali = _oppogallery_find_class(
+        tmp_dir, 'OtherSystemStorage.kt', head, '"feature_is_support_google_cloud_local"')
     data = smali.read_text(encoding='utf-8')
-    head = ('.method public final h(Lcom/oplus/aiunit/vision/ixa;Z)Ljava/lang/Boolean;\n'
-            '    .locals 8\n')
-    start = data.find(head)
-    end = data.find('move-result-object p1\n', start) if start >= 0 else -1
-    if end < 0 or 'feature_is_support_google_cloud_local' not in data:
-        raise ValueError('OppoGallery2 OtherSystemStorage.h not found')
-    end += len('move-result-object p1\n')
+    matches = list(head.finditer(data))
+    if len(matches) != 1:
+        raise ValueError(f'OppoGallery2 OtherSystemStorage Boolean lookup: expected 1, found {len(matches)}')
+    end = matches[0].end()
     smali.write_text(data[:end] + _OPPOGALLERY_GCLOUD_OFF + data[end:], encoding='utf-8')
 
 
@@ -712,9 +800,12 @@ def blob_fixup_oppogallery_share_preview(ctx, file, file_path, *args, tmp_dir=No
     if tmp_dir is None:
         return
 
-    rel = 'com/oplus/gallery/business_lib/helper/ShareHelper$showShareDialog$2.smali'
-    smali = _oppogallery_find_smali(tmp_dir, rel)
-    _oppogallery_add_helper(smali, rel, 'OppoGallery2', 'com/macan/gallery/ShareClip.smali')
+    classes = _oppogallery_classes(tmp_dir)
+    path = classes['path']
+    # The showShareDialog lambda that starts the system chooser.
+    smali = _oppogallery_find_class(
+        tmp_dir, 'ShareHelper.kt', 'Landroid/content/Intent;->createChooser(', 'Landroid/content/Context;->startActivity(')
+    _oppogallery_add_helper(smali, _oppogallery_rel(smali), 'OppoGallery2', 'com/macan/gallery/ShareClip.smali', classes)
     data = smali.read_text(encoding='utf-8')
     fixed, count = re.subn(
         r'invoke-static \{(\w+), (\w+)\}, Landroid/content/Intent;->createChooser'
@@ -730,13 +821,16 @@ def blob_fixup_oppogallery_share_preview(ctx, file, file_path, *args, tmp_dir=No
         raise ValueError(f'OppoGallery2 showShareDialog createChooser: expected 1, patched {count}')
     smali.write_text(fixed, encoding='utf-8')
 
-    smali = _oppogallery_find_smali(tmp_dir, 'com/oplus/gallery/business_lib/helper/ShareHelper.smali')
+    # ShareHelper's Path -> content://media URI builder.
+    head = re.compile(r'\.method public static \w+\(' + re.escape(path) + r'\)Landroid/net/Uri;\n    \.locals [1-9]\d*\n')
+    smali = _oppogallery_find_class(tmp_dir, 'ShareHelper.kt', head, '"key-media-path"')
     data = smali.read_text(encoding='utf-8')
-    head = '.method public static c(Lcom/oplus/aiunit/vision/zrv;)Landroid/net/Uri;\n    .locals 3\n'
-    if data.count(head) != 1:
-        raise ValueError('OppoGallery2 ShareHelper.c not found')
-    smali.write_text(data.replace(head, head + """
-    invoke-static {p0}, Lcom/macan/gallery/ShareClip;->uriForItem(Lcom/oplus/aiunit/vision/zrv;)Landroid/net/Uri;
+    matches = list(head.finditer(data))
+    if len(matches) != 1:
+        raise ValueError(f'OppoGallery2 ShareHelper Path URI builder: expected 1, found {len(matches)}')
+    end = matches[0].end()
+    smali.write_text(data[:end] + f"""
+    invoke-static {{p0}}, Lcom/macan/gallery/ShareClip;->uriForItem({path})Landroid/net/Uri;
 
     move-result-object v0
 
@@ -745,7 +839,7 @@ def blob_fixup_oppogallery_share_preview(ctx, file, file_path, *args, tmp_dir=No
     return-object v0
 
     :macan_share_orig
-"""), encoding='utf-8')
+""" + data[end:], encoding='utf-8')
 
 
 def blob_fixup_oppogallery_set_as_wallpaper(ctx, file, file_path, *args, tmp_dir=None, **kwargs):
@@ -754,21 +848,23 @@ def blob_fixup_oppogallery_set_as_wallpaper(ctx, file, file_path, *args, tmp_dir
     if tmp_dir is None:
         return
 
-    rel = 'com/oplus/aiunit/vision/z550.smali'
-    smali = _oppogallery_find_smali(tmp_dir, rel)
+    classes = _oppogallery_classes(tmp_dir)
+    path, data_manager = classes['path'], classes['data_manager']
+    smali = _oppogallery_find_class(
+        tmp_dir, 'SetWallpaperOperation.kt',
+        'Lcom/oplus/gallery/business_lib/api/IPictureEditorDM;->a(Landroid/app/Activity;Landroid/net/Uri;Z)V')
+    _oppogallery_add_helper(smali, _oppogallery_rel(smali), 'OppoGallery2', 'com/macan/gallery/SetAs.smali', classes)
     data = smali.read_text(encoding='utf-8')
-    if '.source "SetWallpaperOperation.kt"' not in data:
-        raise ValueError('OppoGallery2 z550 is not SetWallpaperOperation')
-    _oppogallery_add_helper(smali, rel, 'OppoGallery2', 'com/macan/gallery/SetAs.smali')
     for old, new in (
-        ('invoke-static {v6}, Lcom/oplus/aiunit/vision/fyb;->c(Lcom/oplus/aiunit/vision/zrv;)Landroid/net/Uri;',
-         'invoke-static {v6}, Lcom/macan/gallery/SetAs;->uriFor(Lcom/oplus/aiunit/vision/zrv;)Landroid/net/Uri;'),
-        ('invoke-interface {v2, v0, v5, v3}, Lcom/oplus/gallery/business_lib/api/IPictureEditorDM;->a(Landroid/app/Activity;Landroid/net/Uri;Z)V',
-         'invoke-static {v0, v5, v3}, Lcom/macan/gallery/SetAs;->start(Landroid/app/Activity;Landroid/net/Uri;Z)V'),
+        (r'invoke-static \{(\w+)\}, ' + re.escape(f'{data_manager}->c({path})Landroid/net/Uri;'),
+         rf'invoke-static {{\1}}, Lcom/macan/gallery/SetAs;->uriFor({path})Landroid/net/Uri;'),
+        (r'invoke-interface \{\w+, (\w+), (\w+), (\w+)\}, Lcom/oplus/gallery/business_lib/api/IPictureEditorDM;'
+         r'->a\(Landroid/app/Activity;Landroid/net/Uri;Z\)V',
+         r'invoke-static {\1, \2, \3}, Lcom/macan/gallery/SetAs;->start(Landroid/app/Activity;Landroid/net/Uri;Z)V'),
     ):
-        if data.count(old) != 1:
-            raise ValueError(f'OppoGallery2 SetWallpaperOperation anchor not found: {old[:60]}')
-        data = data.replace(old, new)
+        data, count = re.subn(old, new, data)
+        if count != 1:
+            raise ValueError(f'OppoGallery2 SetWallpaperOperation anchor: expected 1, patched {count}: {old[:60]}')
     smali.write_text(data, encoding='utf-8')
 
 
@@ -836,7 +932,7 @@ def blob_fixup_oppogallery_cos16_version(ctx, file, file_path, *args, tmp_dir=No
             counts[i] += n
         if new != data:
             smali.write_text(new, encoding='utf-8')
-    if counts != [23, 9, 14]:
+    if counts != [25, 10, 14]:
         raise ValueError(f'OppoGallery2 ColorOS version reads changed: {counts}')
 
 
